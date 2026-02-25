@@ -34,10 +34,12 @@ GitLab CI/CD component that generates and builds Docker images using a golden pa
 | Setting | Value |
 |---------|-------|
 | Bun version | 1.3.9 (pinned) |
-| Base image | DHI distroless |
+| Base image | DHI distroless (always) |
 | DHI tag | 20230311 (pinned) |
 | Build command | `bun run generate-docs && bun run build` |
 | TELEMETRY_MODE | otlp |
+
+**No escape hatches** — always DHI distroless for maximum security (SLSA L3, VEX, SBOM, 7-day CVE SLA).
 
 ## Jobs Produced
 
@@ -48,4 +50,3 @@ GitLab CI/CD component that generates and builds Docker images using a golden pa
 
 1. Create `languages/<language>.yml` with required variables
 2. Add language to `options:` in template.yml
-3. Add runtime image cases if needed
