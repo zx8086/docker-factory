@@ -54,26 +54,30 @@ spec:
       default: true
 
     # ── Registry ───────────────────────────────────────────────────────
+    # No defaults - must be explicitly configured
     registry:
       type: string
-      default: "$CI_REGISTRY_IMAGE"
+      description: "Container registry (e.g. 'registry.example.com')"
+      default: ""
 
     image_name:
       type: string
-      description: "Image name override (e.g. 'myteam/myapp')"
+      description: "Image path (e.g. 'myteam/myapp'). Combined with registry."
       default: ""
 
     registry_user:
       type: string
-      default: "$CI_REGISTRY_USER"
+      description: "Registry username"
+      default: ""
 
     registry_password:
       type: string
-      default: "$CI_REGISTRY_PASSWORD"
+      description: "Registry password"
+      default: ""
 
     extra_registry:
       type: string
-      description: "Second registry. Needs EXTRA_REGISTRY_USER/PASSWORD vars."
+      description: "Optional second registry URL"
       default: ""
 
     # ── Tags ───────────────────────────────────────────────────────────
@@ -193,14 +197,6 @@ include:
       if [ -n "$[[ inputs.extra_registry ]]" ] && [ -n "${EXTRA_REGISTRY_USER:-}" ]; then
         echo "${EXTRA_REGISTRY_PASSWORD}" | docker login -u "${EXTRA_REGISTRY_USER}" \
           --password-stdin "$[[ inputs.extra_registry ]]" 2>/dev/null || true
-      fi
-
-      # DHI registry (always used)
-      if [ -n "${DHI_REGISTRY_PASSWORD:-}" ]; then
-        DHI_REG=$(echo "$[[ inputs.dhi_image ]]" | sed 's|/.*||')
-        [ -z "$DHI_REG" ] && DHI_REG="dhi.io"
-        echo "${DHI_REGISTRY_PASSWORD}" | docker login -u "${DHI_REGISTRY_USER}" \
-          --password-stdin "$DHI_REG" 2>/dev/null || true
       fi
 
     # ── BuildX ─────────────────────────────────────────────────────────
