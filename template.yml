@@ -7,7 +7,7 @@
 #
 # Language:  bun (others via languages/*.yml)
 # Pattern:   5-stage golden path (deps-base → deps-dev → deps-prod → builder → production)
-# Jobs:      docker-build-lint (Hadolint) · docker-build (BuildKit)
+# Job:       docker-build (BuildKit)
 # =============================================================================
 
 spec:
@@ -125,38 +125,6 @@ spec:
       type: string
       default: ""
 
-    # ── Supply Chain ───────────────────────────────────────────────────
-    sbom_enabled:
-      type: boolean
-      default: true
-
-    provenance_enabled:
-      type: boolean
-      default: true
-
-    provenance_mode:
-      type: string
-      options: [min, max]
-      default: max
-
-    # ── Lint ───────────────────────────────────────────────────────────
-    lint_enabled:
-      type: boolean
-      default: true
-
-    lint_failure_threshold:
-      type: string
-      options: [error, warning, info, style, ignore, none]
-      default: warning
-
-    lint_ignored_rules:
-      type: string
-      default: ""
-
-    lint_trusted_registries:
-      type: string
-      default: ""
-
     # ── Execution ──────────────────────────────────────────────────────
     verify_base_image:
       type: boolean
@@ -206,47 +174,7 @@ include:
     BUILDKIT_PROGRESS: "plain"
 
 # =============================================================================
-#  JOB 1 — Dockerfile Lint (Hadolint)
-# =============================================================================
-"$[[ inputs.job_name ]]-lint":
-  stage: $[[ inputs.stage ]]
-  image: hadolint/hadolint:latest-debian
-  needs: []
-  allow_failure: true
-  timeout: 5 minutes
-  rules:
-    - if: '$[[ inputs.lint_enabled ]] != "true"'
-      when: never
-    - if: '$[[ inputs.rules_enabled ]] == "true" && $CI_PIPELINE_SOURCE == "merge_request_event"'
-    - if: '$[[ inputs.rules_enabled ]] == "true" && ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH == "develop" || $CI_COMMIT_BRANCH == "staging")'
-    - if: '$[[ inputs.rules_enabled ]] == "true" && $CI_COMMIT_TAG'
-    - if: '$[[ inputs.rules_enabled ]] != "true"'
-  script:
-    - |
-      DOCKERFILE_PATH="$[[ inputs.context ]]/$[[ inputs.dockerfile ]]"
-      HADOLINT_ARGS="--failure-threshold $[[ inputs.lint_failure_threshold ]]"
-
-      for rule in $(echo "$[[ inputs.lint_ignored_rules ]]" | tr ',' ' '); do
-        [ -n "$rule" ] && HADOLINT_ARGS="$HADOLINT_ARGS --ignore $rule"
-      done
-      for reg in $(echo "$[[ inputs.lint_trusted_registries ]]" | tr ',' ' '); do
-        [ -n "$reg" ] && HADOLINT_ARGS="$HADOLINT_ARGS --trusted-registry $reg"
-      done
-
-      hadolint $HADOLINT_ARGS -f gitlab_codeclimate "$DOCKERFILE_PATH" \
-        | tee hadolint-report.json || LINT_EXIT=$?
-
-      hadolint $HADOLINT_ARGS "$DOCKERFILE_PATH" || true
-      exit ${LINT_EXIT:-0}
-  artifacts:
-    when: always
-    expire_in: 7 days
-    paths: [hadolint-report.json]
-    reports:
-      codequality: hadolint-report.json
-
-# =============================================================================
-#  JOB 2 — Docker Build & Push
+#  Docker Build & Push
 # =============================================================================
 "$[[ inputs.job_name ]]":
   extends: .docker-build-base
@@ -644,10 +572,6 @@ include:
         CF="--cache-from type=registry,ref=${CACHE_REF} --cache-to type=registry,ref=${CACHE_REF},mode=max"
       fi
 
-      AF=""
-      [ "$[[ inputs.sbom_enabled ]]" = "true" ] && AF="$AF --sbom=true"
-      [ "$[[ inputs.provenance_enabled ]]" = "true" ] && AF="$AF --provenance=mode=$[[ inputs.provenance_mode ]]"
-
       TF=""
       [ -n "$[[ inputs.build_target ]]" ] && TF="--target $[[ inputs.build_target ]]"
 
@@ -685,7 +609,7 @@ include:
       docker buildx build \
         --file "$[[ inputs.context ]]/${DOCKERFILE_TO_USE}" \
         --platform "$[[ inputs.platforms ]]" \
-        $TAGS $BA $CF $AF $TF $LF $OF \
+        $TAGS $BA $CF $TF $LF $OF \
         "$[[ inputs.context ]]"
 
       echo "BUILD SUCCESSFUL"

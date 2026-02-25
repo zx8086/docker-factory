@@ -41,9 +41,8 @@ GitLab CI/CD component that generates and builds Docker images using a golden pa
 
 **No escape hatches** — always DHI distroless for maximum security (SLSA L3, VEX, SBOM, 7-day CVE SLA).
 
-## Jobs Produced
+## Job Produced
 
-- `$[[ inputs.job_name ]]-lint` — Hadolint validation
 - `$[[ inputs.job_name ]]` — BuildKit multi-platform build
 
 ## Adding a New Language
