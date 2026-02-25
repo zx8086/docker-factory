@@ -17,37 +17,43 @@ GitLab CI/CD component that generates and builds Docker images using a golden pa
 
 **File Structure:**
 ```
-├── template.yml           # Orchestrator component
+├── template.yml           # Language-agnostic orchestrator
 ├── languages/
-│   └── bun.yml           # Bun-specific config (pinned 1.3.9, DHI default)
+│   └── bun.yml           # Bun-specific variables (all pinned)
 ├── Dockerfile.reference  # Documents expected generated output
-└── docs/plans/           # Design and implementation docs
+├── src/                  # Test app for validation
+└── docs/plans/           # Design docs
 ```
 
-**Language Configuration:**
-- Each language gets its own `languages/<lang>.yml`
-- Template includes via `include: local: 'languages/$[[ inputs.language ]].yml'`
-- Currently supported: `bun` (port 3000, outputs src/dist/public)
+**How it works:**
+1. Template includes `languages/$[[ inputs.language ]].yml`
+2. Main job `extends: .language-config` to inherit variables
+3. Variables flow to script as environment variables
 
-## Pinned Versions (Golden Path)
+## Pinned Versions (in languages/bun.yml)
 
-| Setting | Value | Location |
-|---------|-------|----------|
-| Bun | 1.3.9 | `template.yml:237` |
-| DHI image | dhi.io/static | `template.yml:238` |
-| DHI tag | 20230311 | `template.yml:239` |
-| Build command | `bun run generate-docs && bun run build` | `template.yml:248` |
-| TELEMETRY_MODE | otlp | `template.yml:260` |
+| Setting | Value |
+|---------|-------|
+| Bun | 1.3.9 |
+| Runtime | dhi.io/static:20230311 |
+| Build | `bun run generate-docs && bun run build` |
+| Artifacts | src, public |
+| Port | 3000 |
 
-**Single input:** `language: bun` — everything else is hardcoded for consistency.
+## Required Inputs
 
-**No version inputs** — teams get the tested golden path. Update versions in one place when bumping.
+```yaml
+inputs:
+  language: bun                    # Only option currently
+  registry: registry.example.com   # Must be explicit (no default)
+  registry_user: $MY_USER          # Optional if public
+  registry_password: $MY_PASS      # Optional if public
+```
 
-## Job Produced
-
-- `$[[ inputs.job_name ]]` — BuildKit multi-platform build
+All base images (dhi.io, oven/bun) are public. No auth required to pull.
 
 ## Adding a New Language
 
-1. Create `languages/<language>.yml` with required variables
-2. Add language to `options:` in template.yml
+1. Create `languages/<language>.yml` with `.language-config` variables
+2. Add language to `options: [bun, <language>]` in template.yml
+3. No changes needed to orchestrator logic
