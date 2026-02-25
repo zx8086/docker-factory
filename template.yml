@@ -1,0 +1,856 @@
+# =============================================================================
+# Docker Build — GitLab CI/CD Component
+# =============================================================================
+# Teams don't write Dockerfiles. This component generates the golden path
+# Dockerfile, builds the image, and pushes it. Scanning is handled by
+# separate components (snyk-scanner, tenable-scanner).
+#
+# Languages: bun · node · java-maven · java-gradle
+# Pattern:   5-stage golden path (deps-base → deps-dev → deps-prod → builder → production)
+# Jobs:      docker-build-lint (Hadolint) · docker-build (BuildKit)
+# =============================================================================
+
+spec:
+  inputs:
+    # ── Language ────────────────────────────────────────────────────────
+    language:
+      type: string
+      description: "Application language / runtime"
+      options: [bun]
+      default: bun
+
+    language_version:
+      type: string
+      description: "Runtime version override. Empty uses language default."
+      default: ""
+
+    # ── Base Image ──────────────────────────────────────────────────────
+    base_image:
+      type: string
+      description: |
+        Production runtime base.
+        • distroless — DHI hardened distroless (default, SLSA L3)
+        • alpine     — Alpine Linux (has shell for debugging)
+        • custom     — Your own via custom_base_image
+      options: [distroless, alpine, custom]
+      default: distroless
+
+    custom_base_image:
+      type: string
+      description: "Custom base image (when base_image=custom)"
+      default: ""
+
+    # ── DHI (Docker Hardened Images) ───────────────────────────────────
+    dhi_enabled:
+      type: boolean
+      description: |
+        Use DHI hardened distroless. Adds SLSA L3, VEX, SBOM, 7-day CVE SLA.
+        Enabled by default for distroless base.
+      default: true
+
+    dhi_image:
+      type: string
+      description: "DHI image override. Auto-detected per language if empty."
+      default: ""
+
+    dhi_tag:
+      type: string
+      description: "DHI image tag for pinning"
+      default: "20230311"
+
+    # ── Stage & Job ────────────────────────────────────────────────────
+    stage:
+      type: string
+      description: "Pipeline stage"
+      default: build
+
+    job_name:
+      type: string
+      description: "Job name prefix"
+      default: docker-build
+
+    # ── Dockerfile ─────────────────────────────────────────────────────
+    dockerfile:
+      type: string
+      description: "Escape hatch: path to custom Dockerfile (only when generate_dockerfile=false)"
+      default: Dockerfile
+
+    context:
+      type: string
+      description: "Docker build context path"
+      default: "."
+
+    build_target:
+      type: string
+      description: "Multi-stage target (default: production)"
+      default: "production"
+
+    generate_dockerfile:
+      type: boolean
+      description: |
+        Generate the golden path Dockerfile. This is the core design.
+        Set false ONLY to use a custom Dockerfile (escape hatch).
+      default: true
+
+    # ── Registry ───────────────────────────────────────────────────────
+    registry:
+      type: string
+      default: "$CI_REGISTRY_IMAGE"
+
+    image_name:
+      type: string
+      description: "Image name override (e.g. 'myteam/myapp')"
+      default: ""
+
+    registry_user:
+      type: string
+      default: "$CI_REGISTRY_USER"
+
+    registry_password:
+      type: string
+      default: "$CI_REGISTRY_PASSWORD"
+
+    extra_registry:
+      type: string
+      description: "Second registry. Needs EXTRA_REGISTRY_USER/PASSWORD vars."
+      default: ""
+
+    # ── Tags ───────────────────────────────────────────────────────────
+    tag_strategy:
+      type: string
+      options: [auto, branch, semver, custom]
+      default: auto
+
+    custom_tags:
+      type: string
+      default: ""
+
+    tag_latest:
+      type: boolean
+      default: true
+
+    # ── Build ──────────────────────────────────────────────────────────
+    platforms:
+      type: string
+      default: linux/amd64
+
+    build_args:
+      type: string
+      description: "Newline-separated KEY=VALUE"
+      default: ""
+
+    cache_enabled:
+      type: boolean
+      default: true
+
+    cache_image:
+      type: string
+      default: ""
+
+    # ── Supply Chain ───────────────────────────────────────────────────
+    sbom_enabled:
+      type: boolean
+      default: true
+
+    provenance_enabled:
+      type: boolean
+      default: true
+
+    provenance_mode:
+      type: string
+      options: [min, max]
+      default: max
+
+    # ── Lint ───────────────────────────────────────────────────────────
+    lint_enabled:
+      type: boolean
+      default: true
+
+    lint_failure_threshold:
+      type: string
+      options: [error, warning, info, style, ignore, none]
+      default: warning
+
+    lint_ignored_rules:
+      type: string
+      default: ""
+
+    lint_trusted_registries:
+      type: string
+      default: ""
+
+    # ── Execution ──────────────────────────────────────────────────────
+    verify_base_image:
+      type: boolean
+      default: false
+
+    push:
+      type: boolean
+      default: true
+
+    allow_failure:
+      type: boolean
+      default: false
+
+    runner_tags:
+      type: string
+      default: ""
+
+    rules_enabled:
+      type: boolean
+      default: true
+
+    timeout:
+      type: string
+      default: "30 minutes"
+
+---
+
+# =============================================================================
+# Shared base
+# =============================================================================
+.docker-build-base:
+  image: docker:27-cli
+  services:
+    - name: docker:27-dind
+      alias: docker
+      variables:
+        DOCKER_TLS_CERTDIR: "/certs"
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+    DOCKER_BUILDKIT: "1"
+    BUILDKIT_PROGRESS: "plain"
+
+# =============================================================================
+#  JOB 1 — Dockerfile Lint (Hadolint)
+# =============================================================================
+"$[[ inputs.job_name ]]-lint":
+  stage: $[[ inputs.stage ]]
+  image: hadolint/hadolint:latest-debian
+  needs: []
+  allow_failure: true
+  timeout: 5 minutes
+  rules:
+    - if: '$[[ inputs.lint_enabled ]] != "true"'
+      when: never
+    - if: '$[[ inputs.rules_enabled ]] == "true" && $CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$[[ inputs.rules_enabled ]] == "true" && ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH == "develop" || $CI_COMMIT_BRANCH == "staging")'
+    - if: '$[[ inputs.rules_enabled ]] == "true" && $CI_COMMIT_TAG'
+    - if: '$[[ inputs.rules_enabled ]] != "true"'
+  script:
+    - |
+      DOCKERFILE_PATH="$[[ inputs.context ]]/$[[ inputs.dockerfile ]]"
+      HADOLINT_ARGS="--failure-threshold $[[ inputs.lint_failure_threshold ]]"
+
+      for rule in $(echo "$[[ inputs.lint_ignored_rules ]]" | tr ',' ' '); do
+        [ -n "$rule" ] && HADOLINT_ARGS="$HADOLINT_ARGS --ignore $rule"
+      done
+      for reg in $(echo "$[[ inputs.lint_trusted_registries ]]" | tr ',' ' '); do
+        [ -n "$reg" ] && HADOLINT_ARGS="$HADOLINT_ARGS --trusted-registry $reg"
+      done
+
+      hadolint $HADOLINT_ARGS -f gitlab_codeclimate "$DOCKERFILE_PATH" \
+        | tee hadolint-report.json || LINT_EXIT=$?
+
+      hadolint $HADOLINT_ARGS "$DOCKERFILE_PATH" || true
+      exit ${LINT_EXIT:-0}
+  artifacts:
+    when: always
+    expire_in: 7 days
+    paths: [hadolint-report.json]
+    reports:
+      codequality: hadolint-report.json
+
+# =============================================================================
+#  JOB 2 — Docker Build & Push
+# =============================================================================
+"$[[ inputs.job_name ]]":
+  extends: .docker-build-base
+  stage: $[[ inputs.stage ]]
+  needs: []
+  allow_failure: $[[ inputs.allow_failure ]]
+  timeout: $[[ inputs.timeout ]]
+  rules:
+    - if: '$[[ inputs.rules_enabled ]] == "true" && $CI_PIPELINE_SOURCE == "web"'
+    - if: '$[[ inputs.rules_enabled ]] == "true" && $CI_PIPELINE_SOURCE == "merge_request_event"'
+      variables:
+        _DOCKER_PUSH: "false"
+    - if: '$[[ inputs.rules_enabled ]] == "true" && ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH == "develop" || $CI_COMMIT_BRANCH == "staging")'
+    - if: '$[[ inputs.rules_enabled ]] == "true" && $CI_COMMIT_TAG'
+    - if: '$[[ inputs.rules_enabled ]] != "true"'
+
+  before_script:
+    # ── Registry Auth ──────────────────────────────────────────────────
+    - |
+      echo "══════════════════════════════════════════════════════"
+      echo "  Docker Build: $[[ inputs.language ]] | $[[ inputs.base_image ]] | DHI: $[[ inputs.dhi_enabled ]]"
+      echo "══════════════════════════════════════════════════════"
+
+      # Primary registry
+      if [ -n "$[[ inputs.registry_user ]]" ] && [ -n "$[[ inputs.registry_password ]]" ]; then
+        echo "$[[ inputs.registry_password ]]" | docker login -u "$[[ inputs.registry_user ]]" \
+          --password-stdin $(echo "$[[ inputs.registry ]]" | sed 's|/.*||') 2>/dev/null
+      fi
+
+      # Extra registry
+      if [ -n "$[[ inputs.extra_registry ]]" ] && [ -n "${EXTRA_REGISTRY_USER:-}" ]; then
+        echo "${EXTRA_REGISTRY_PASSWORD}" | docker login -u "${EXTRA_REGISTRY_USER}" \
+          --password-stdin "$[[ inputs.extra_registry ]]" 2>/dev/null || true
+      fi
+
+      # DHI registry
+      if [ "$[[ inputs.dhi_enabled ]]" = "true" ] && [ -n "${DHI_REGISTRY_PASSWORD:-}" ]; then
+        DHI_REG=$(echo "$[[ inputs.dhi_image ]]" | sed 's|/.*||')
+        [ -z "$DHI_REG" ] && DHI_REG="dhi.io"
+        echo "${DHI_REGISTRY_PASSWORD}" | docker login -u "${DHI_REGISTRY_USER}" \
+          --password-stdin "$DHI_REG" 2>/dev/null || true
+      fi
+
+    # ── BuildX ─────────────────────────────────────────────────────────
+    - |
+      docker context create builder-ctx 2>/dev/null || true
+      docker buildx create --use --name enterprise-builder \
+        --driver docker-container --driver-opt "image=moby/buildkit:latest" \
+        builder-ctx 2>/dev/null || docker buildx use enterprise-builder 2>/dev/null || true
+      docker buildx inspect --bootstrap
+
+  script:
+    # ════════════════════════════════════════════════════════════════════
+    #  STEP 1 — Language-specific variables
+    # ════════════════════════════════════════════════════════════════════
+    - |
+      LANG="${[[ inputs.language ]]}"
+      LANG_VER="${[[ inputs.language_version ]]}"
+      BASE_STRATEGY="${[[ inputs.base_image ]]}"
+
+      # ── Golden path variables (same structure, different values per language)
+      case "$LANG" in
+        bun)
+          BUILDER_IMAGE="oven/bun:${LANG_VER:-latest}-alpine"
+          SYSTEM_PACKAGES="ca-certificates dumb-init"
+          DEP_FILES="package.json bun.lock"
+          MANIFEST_FILE="package.json"
+          INSTALL_CMD="bun install --frozen-lockfile"
+          INSTALL_PROD_CMD="bun install --frozen-lockfile --production"
+          BUILD_CMD="bun run build 2>/dev/null || echo 'No build script'"
+          BUILD_CLEANUP=".git .github node_modules/.cache test/ tests/ *.test.* *.spec.* *.md docs/ coverage/ .vscode .idea *.log playwright-report/ test-results/"
+          CACHE_PATHS="/root/.bun/install/cache /root/.cache/bun"
+          RUNTIME_BINARY="/usr/local/bin/bun"
+          RUNTIME_COPY_FROM="oven/bun:${LANG_VER:-latest}-alpine"
+          SHARED_LIBS="/usr/lib/libgcc_s.so.1 /usr/lib/libstdc++.so.6"
+          NEEDS_MUSL="true"
+          APP_ARTIFACT_PATHS="src dist public"
+          PROD_DEP_PATH="node_modules"
+          HEALTHCHECK_CMD='["/usr/local/bin/bun", "--eval", "fetch('"'"'http://localhost:3000/health'"'"').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))"]'
+          ENTRYPOINT_CMD='["/usr/local/bin/bun", "src/index.ts"]'
+          DEFAULT_PORT="3000"
+          ENV_VARS="NODE_ENV=production PORT=3000 HOST=0.0.0.0"
+          ;;
+
+        node)
+          BUILDER_IMAGE="node:${LANG_VER:-20}-alpine"
+          SYSTEM_PACKAGES="ca-certificates dumb-init"
+          DEP_FILES="package.json package-lock.json"
+          MANIFEST_FILE="package.json"
+          INSTALL_CMD="npm ci"
+          INSTALL_PROD_CMD="npm ci --omit=dev"
+          BUILD_CMD="npm run build"
+          BUILD_CLEANUP=".git .github node_modules/.cache test/ tests/ *.test.* *.spec.* docs/ coverage/ .vscode .idea *.log"
+          CACHE_PATHS="/root/.npm"
+          RUNTIME_BINARY="/usr/local/bin/node"
+          RUNTIME_COPY_FROM="node:${LANG_VER:-20}-alpine"
+          SHARED_LIBS="/usr/lib/libgcc_s.so.1 /usr/lib/libstdc++.so.6"
+          NEEDS_MUSL="true"
+          APP_ARTIFACT_PATHS="dist"
+          PROD_DEP_PATH="node_modules"
+          HEALTHCHECK_CMD='["/usr/local/bin/node", "-e", "fetch('"'"'http://localhost:3000/health'"'"').then(r=>{process.exit(r.ok?0:1)}).catch(()=>process.exit(1))"]'
+          ENTRYPOINT_CMD='["/usr/local/bin/node", "dist/index.js"]'
+          DEFAULT_PORT="3000"
+          ENV_VARS="NODE_ENV=production PORT=3000"
+          ;;
+
+        java-maven)
+          BUILDER_IMAGE="maven:${LANG_VER:-3.9}-eclipse-temurin-17-alpine"
+          SYSTEM_PACKAGES="ca-certificates dumb-init"
+          DEP_FILES="pom.xml"
+          MANIFEST_FILE="pom.xml"
+          INSTALL_CMD="mvn dependency:go-offline -B"
+          INSTALL_PROD_CMD=""
+          BUILD_CMD="mvn clean package -DskipTests -B"
+          BUILD_CLEANUP=""
+          CACHE_PATHS="/root/.m2"
+          RUNTIME_BINARY=""
+          RUNTIME_COPY_FROM=""
+          SHARED_LIBS=""
+          NEEDS_MUSL="false"
+          APP_ARTIFACT_PATHS="target/*.jar"
+          PROD_DEP_PATH=""
+          HEALTHCHECK_CMD='["java", "-cp", "app.jar", "org.springframework.boot.loader.tools.MainMethodRunner", "--health"]'
+          ENTRYPOINT_CMD='["java", "-jar", "app.jar"]'
+          DEFAULT_PORT="8080"
+          ENV_VARS="JAVA_OPTS=-XX:+UseContainerSupport"
+          ;;
+
+        java-gradle)
+          BUILDER_IMAGE="gradle:${LANG_VER:-8.5}-jdk17-alpine"
+          SYSTEM_PACKAGES="ca-certificates dumb-init"
+          DEP_FILES="build.gradle* settings.gradle* gradle*"
+          MANIFEST_FILE="build.gradle"
+          INSTALL_CMD="gradle dependencies --no-daemon || true"
+          INSTALL_PROD_CMD=""
+          BUILD_CMD="gradle bootJar --no-daemon"
+          BUILD_CLEANUP=""
+          CACHE_PATHS="/home/gradle/.gradle"
+          RUNTIME_BINARY=""
+          RUNTIME_COPY_FROM=""
+          SHARED_LIBS=""
+          NEEDS_MUSL="false"
+          APP_ARTIFACT_PATHS="build/libs/*.jar"
+          PROD_DEP_PATH=""
+          HEALTHCHECK_CMD='["java", "-cp", "app.jar", "org.springframework.boot.loader.tools.MainMethodRunner", "--health"]'
+          ENTRYPOINT_CMD='["java", "-jar", "app.jar"]'
+          DEFAULT_PORT="8080"
+          ENV_VARS="JAVA_OPTS=-XX:+UseContainerSupport"
+          ;;
+      esac
+
+      # ── Runtime base image resolution ────────────────────────────────
+      DHI_ENABLED="${[[ inputs.dhi_enabled ]]}"
+      DHI_TAG="${[[ inputs.dhi_tag ]]}"
+
+      case "$BASE_STRATEGY" in
+        distroless)
+          if [ "$DHI_ENABLED" = "true" ]; then
+            if [ -n "$[[ inputs.dhi_image ]]" ]; then
+              RUNTIME_IMAGE="${[[ inputs.dhi_image ]]}:${DHI_TAG}"
+            else
+              case "$LANG" in
+                bun|node)              RUNTIME_IMAGE="dhi.io/static:${DHI_TAG}" ;;
+                java-maven|java-gradle) RUNTIME_IMAGE="dhi.io/java17:${DHI_TAG}" ;;
+              esac
+            fi
+            export IS_DHI_DISTROLESS="true"
+          else
+            case "$LANG" in
+              bun|node)              RUNTIME_IMAGE="gcr.io/distroless/nodejs20-debian12" ;;
+              java-maven|java-gradle) RUNTIME_IMAGE="gcr.io/distroless/java17-debian12" ;;
+            esac
+            export IS_DHI_DISTROLESS="false"
+          fi
+          ;;
+        alpine)
+          case "$LANG" in
+            bun)                   RUNTIME_IMAGE="oven/bun:${LANG_VER:-latest}-alpine" ;;
+            node)                  RUNTIME_IMAGE="node:${LANG_VER:-20}-alpine" ;;
+            java-maven|java-gradle) RUNTIME_IMAGE="eclipse-temurin:17-jre-alpine" ;;
+          esac
+          export IS_DHI_DISTROLESS="false"
+          ;;
+        custom)
+          RUNTIME_IMAGE="${[[ inputs.custom_base_image ]]}"
+          [ -z "$RUNTIME_IMAGE" ] && echo "ERROR: custom requires custom_base_image" && exit 1
+          export IS_DHI_DISTROLESS="false"
+          ;;
+      esac
+
+      echo "  Language: $LANG (${LANG_VER:-latest})"
+      echo "  Builder:  $BUILDER_IMAGE"
+      echo "  Runtime:  $RUNTIME_IMAGE"
+      echo "  DHI:      $IS_DHI_DISTROLESS"
+
+    # ════════════════════════════════════════════════════════════════════
+    #  STEP 2 — Verify base image (optional)
+    # ════════════════════════════════════════════════════════════════════
+    - |
+      if [ "$[[ inputs.verify_base_image ]]" = "true" ]; then
+        echo "── Verifying: $RUNTIME_IMAGE"
+        docker pull "$RUNTIME_IMAGE" || { echo "ERROR: cannot pull $RUNTIME_IMAGE"; exit 1; }
+      fi
+
+    # ════════════════════════════════════════════════════════════════════
+    #  STEP 3 — Generate golden path Dockerfile
+    # ════════════════════════════════════════════════════════════════════
+    #  5-stage pattern (the Bun golden path, applied to all languages):
+    #    deps-base  → Alpine + system deps
+    #    deps-dev   → All dependencies
+    #    deps-prod  → Production deps only (bun/node) or skip (java)
+    #    builder    → Build app, clean artifacts
+    #    production → Distroless/DHI + runtime + libs + dumb-init + app
+    # ════════════════════════════════════════════════════════════════════
+    - |
+      if [ "$[[ inputs.generate_dockerfile ]]" = "true" ]; then
+        echo "── Generating Golden Path Dockerfile ──"
+
+        GEN_FILE="$[[ inputs.context ]]/Dockerfile.generated"
+
+        # ── Header ─────────────────────────────────────────────────
+        cat > "$GEN_FILE" << 'DEOF'
+      # syntax=docker/dockerfile:1
+      DEOF
+        cat >> "$GEN_FILE" << DEOF
+      # Generated by docker-build component | ${LANG} | ${BASE_STRATEGY} | DHI: ${IS_DHI_DISTROLESS}
+      DEOF
+
+        # ── Stage 1: deps-base ─────────────────────────────────────
+        cat >> "$GEN_FILE" << DEOF
+
+      FROM ${BUILDER_IMAGE} AS deps-base
+      WORKDIR /app
+      RUN --mount=type=cache,target=/var/cache/apk,sharing=locked \\
+          apk update && apk upgrade --no-cache && \\
+          apk add --no-cache ${SYSTEM_PACKAGES} && \\
+          rm -rf /var/cache/apk/*
+      DEOF
+
+        # ── Stage 2: deps-dev ──────────────────────────────────────
+        CACHE_MOUNT=""
+        for cp in $CACHE_PATHS; do
+          CACHE_MOUNT="${CACHE_MOUNT} --mount=type=cache,target=${cp},sharing=locked"
+        done
+
+        cat >> "$GEN_FILE" << DEOF
+
+      FROM deps-base AS deps-dev
+      DEOF
+        for df in $DEP_FILES; do
+          echo "COPY ${df} ./" >> "$GEN_FILE"
+        done
+        cat >> "$GEN_FILE" << DEOF
+      RUN ${CACHE_MOUNT} \\
+          ${INSTALL_CMD}
+      DEOF
+
+        # ── Stage 3: deps-prod ─────────────────────────────────────
+        if [ -n "$INSTALL_PROD_CMD" ]; then
+          cat >> "$GEN_FILE" << DEOF
+
+      FROM deps-base AS deps-prod
+      DEOF
+          for df in $DEP_FILES; do
+            echo "COPY ${df} ./" >> "$GEN_FILE"
+          done
+          cat >> "$GEN_FILE" << DEOF
+      RUN ${CACHE_MOUNT} \\
+          ${INSTALL_PROD_CMD}
+      DEOF
+        fi
+
+        # ── Stage 4: builder ───────────────────────────────────────
+        cat >> "$GEN_FILE" << DEOF
+
+      FROM deps-dev AS builder
+      COPY . .
+      DEOF
+        [ -n "$BUILD_CMD" ] && cat >> "$GEN_FILE" << DEOF
+      RUN ${CACHE_MOUNT} \\
+          ${BUILD_CMD}
+      DEOF
+        if [ -n "$BUILD_CLEANUP" ]; then
+          CLEANUP="rm -rf"
+          for item in $BUILD_CLEANUP; do CLEANUP="$CLEANUP $item"; done
+          echo "RUN ${CLEANUP}" >> "$GEN_FILE"
+        fi
+
+        # ── Stage 5: production ────────────────────────────────────
+        cat >> "$GEN_FILE" << DEOF
+
+      FROM ${RUNTIME_IMAGE} AS production
+      DEOF
+
+        # Runtime binary (bun/node need it; java distroless has JRE)
+        if [ -n "$RUNTIME_BINARY" ] && [ -n "$RUNTIME_COPY_FROM" ]; then
+          cat >> "$GEN_FILE" << DEOF
+      COPY --from=${RUNTIME_COPY_FROM} --chown=65532:65532 ${RUNTIME_BINARY} ${RUNTIME_BINARY}
+      DEOF
+        fi
+
+        # dumb-init
+        if echo "$SYSTEM_PACKAGES" | grep -q "dumb-init"; then
+          cat >> "$GEN_FILE" << DEOF
+      COPY --from=deps-base --chown=65532:65532 /usr/bin/dumb-init /usr/bin/dumb-init
+      DEOF
+        fi
+
+        # musl linker (bun/node need it; java doesn't)
+        if [ "$NEEDS_MUSL" = "true" ]; then
+          cat >> "$GEN_FILE" << DEOF
+      COPY --from=deps-base --chown=65532:65532 /lib/ld-musl-*.so.1 /lib/
+      DEOF
+        fi
+
+        # Shared libraries
+        if [ -n "$SHARED_LIBS" ]; then
+          LIBS=""
+          for lib in $SHARED_LIBS; do LIBS="${LIBS} ${lib}"; done
+          cat >> "$GEN_FILE" << DEOF
+      COPY --from=deps-base --chown=65532:65532 ${LIBS} /usr/lib/
+      DEOF
+        fi
+
+        echo "WORKDIR /app" >> "$GEN_FILE"
+
+        # Production dependencies (node_modules for bun/node)
+        if [ -n "$PROD_DEP_PATH" ] && [ -n "$INSTALL_PROD_CMD" ]; then
+          cat >> "$GEN_FILE" << DEOF
+      COPY --from=deps-prod --chown=65532:65532 /app/${PROD_DEP_PATH} ./${PROD_DEP_PATH}
+      DEOF
+          if [ "$LANG" = "bun" ] || [ "$LANG" = "node" ]; then
+            echo "COPY --from=deps-prod --chown=65532:65532 /app/package.json ./package.json" >> "$GEN_FILE"
+          fi
+        fi
+
+        # Application artifacts
+        for artifact in $APP_ARTIFACT_PATHS; do
+          if echo "$artifact" | grep -q '\*'; then
+            # Glob (e.g. target/*.jar) — rename to app.jar for Java
+            echo "COPY --from=builder --chown=65532:65532 /app/${artifact} app.jar" >> "$GEN_FILE"
+          else
+            echo "COPY --from=builder --chown=65532:65532 /app/${artifact} ./${artifact} 2>/dev/null || true" >> "$GEN_FILE"
+          fi
+        done
+
+        # User, env, port
+        echo "" >> "$GEN_FILE"
+        echo "USER 65532:65532" >> "$GEN_FILE"
+        if [ -n "$ENV_VARS" ]; then
+          ENV_LINE="ENV"
+          for ev in $ENV_VARS; do ENV_LINE="$ENV_LINE $ev"; done
+          echo "$ENV_LINE" >> "$GEN_FILE"
+        fi
+        echo "EXPOSE ${DEFAULT_PORT}" >> "$GEN_FILE"
+
+        # Health check
+        if [ -n "$HEALTHCHECK_CMD" ]; then
+          cat >> "$GEN_FILE" << DEOF
+
+      HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \\
+          CMD ${HEALTHCHECK_CMD}
+      DEOF
+        fi
+
+        # Entrypoint with dumb-init
+        if echo "$SYSTEM_PACKAGES" | grep -q "dumb-init"; then
+          cat >> "$GEN_FILE" << DEOF
+      ENTRYPOINT ["/usr/bin/dumb-init", "--"]
+      CMD ${ENTRYPOINT_CMD}
+      DEOF
+        else
+          echo "ENTRYPOINT ${ENTRYPOINT_CMD}" >> "$GEN_FILE"
+        fi
+
+        # OCI + DHI labels
+        cat >> "$GEN_FILE" << DEOF
+
+      ARG BUILD_DATE VCS_REF SERVICE_NAME SERVICE_VERSION SERVICE_DESCRIPTION SERVICE_AUTHOR SERVICE_LICENSE
+      LABEL org.opencontainers.image.title="\${SERVICE_NAME}" \\
+            org.opencontainers.image.version="\${SERVICE_VERSION}" \\
+            org.opencontainers.image.created="\${BUILD_DATE}" \\
+            org.opencontainers.image.revision="\${VCS_REF}" \\
+            org.opencontainers.image.base.name="${RUNTIME_IMAGE}"
+      DEOF
+
+        if [ "$IS_DHI_DISTROLESS" = "true" ]; then
+          cat >> "$GEN_FILE" << DEOF
+      LABEL security.dhi.enabled="true" \\
+            security.dhi.slsa.level="3" \\
+            security.dhi.vex.enabled="true" \\
+            security.dhi.sbom.format="syft-json" \\
+            security.dhi.cve.sla="7-days"
+      DEOF
+        fi
+
+        echo ""
+        echo "── Generated Dockerfile ──"
+        cat "$GEN_FILE"
+        export DOCKERFILE_TO_USE="Dockerfile.generated"
+      else
+        echo "── Using Custom Dockerfile (escape hatch) ──"
+        export DOCKERFILE_TO_USE="$[[ inputs.dockerfile ]]"
+      fi
+
+    # ════════════════════════════════════════════════════════════════════
+    #  STEP 4 — Extract metadata
+    # ════════════════════════════════════════════════════════════════════
+    - |
+      META_NAME="${CI_PROJECT_NAME}"
+      META_VERSION="0.0.0"
+      META_DESCRIPTION=""
+      META_AUTHOR=""
+      META_LICENSE=""
+      CTX="${[[ inputs.context ]]}"
+
+      case "$LANG" in
+        bun|node)
+          if [ -f "$CTX/package.json" ]; then
+            META_NAME=$(grep '"name"' "$CTX/package.json" | head -1 | cut -d'"' -f4)
+            META_VERSION=$(grep '"version"' "$CTX/package.json" | head -1 | cut -d'"' -f4)
+            META_DESCRIPTION=$(grep '"description"' "$CTX/package.json" | head -1 | cut -d'"' -f4)
+            META_AUTHOR=$(grep '"author"' "$CTX/package.json" | head -1 | cut -d'"' -f4)
+            META_LICENSE=$(grep '"license"' "$CTX/package.json" | head -1 | cut -d'"' -f4)
+          fi
+          ;;
+        java-maven)
+          if [ -f "$CTX/pom.xml" ]; then
+            META_NAME=$(grep -m1 '<artifactId>' "$CTX/pom.xml" | sed 's/.*<artifactId>\(.*\)<\/artifactId>.*/\1/')
+            META_VERSION=$(grep -m1 '<version>' "$CTX/pom.xml" | sed 's/.*<version>\(.*\)<\/version>.*/\1/')
+          fi
+          ;;
+        java-gradle)
+          if [ -f "$CTX/build.gradle" ]; then
+            META_VERSION=$(grep "^version" "$CTX/build.gradle" | head -1 | cut -d"'" -f2 || echo "0.0.0")
+          fi
+          ;;
+      esac
+
+      BUILD_DATE=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+      VCS_REF="${CI_COMMIT_SHORT_SHA}"
+      echo "  Name: $META_NAME | Version: $META_VERSION"
+
+    # ════════════════════════════════════════════════════════════════════
+    #  STEP 5 — Compute tags
+    # ════════════════════════════════════════════════════════════════════
+    - |
+      if [ -n "$[[ inputs.image_name ]]" ]; then
+        IMAGE_BASE="$[[ inputs.registry ]]/$[[ inputs.image_name ]]"
+      else
+        IMAGE_BASE="$[[ inputs.registry ]]"
+      fi
+
+      TAGS=""
+      case "$[[ inputs.tag_strategy ]]" in
+        auto)
+          TAGS="--tag ${IMAGE_BASE}:${CI_COMMIT_SHORT_SHA}"
+          [ -n "$CI_COMMIT_BRANCH" ] && TAGS="$TAGS --tag ${IMAGE_BASE}:$(echo $CI_COMMIT_BRANCH | sed 's/[^a-zA-Z0-9._-]/-/g')"
+          if [ -n "$CI_COMMIT_TAG" ]; then
+            TAGS="$TAGS --tag ${IMAGE_BASE}:${CI_COMMIT_TAG}"
+            MINOR=$(echo "$CI_COMMIT_TAG" | grep -oP '^v?\K[0-9]+\.[0-9]+' || true)
+            [ -n "$MINOR" ] && TAGS="$TAGS --tag ${IMAGE_BASE}:${MINOR}"
+          fi
+          if [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ] && [ "$META_VERSION" != "0.0.0" ]; then
+            TAGS="$TAGS --tag ${IMAGE_BASE}:${META_VERSION}"
+          fi
+          [ "$[[ inputs.tag_latest ]]" = "true" ] && [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ] && TAGS="$TAGS --tag ${IMAGE_BASE}:latest"
+          ;;
+        branch)
+          TAGS="--tag ${IMAGE_BASE}:$(echo ${CI_COMMIT_BRANCH:-$CI_COMMIT_TAG} | sed 's/[^a-zA-Z0-9._-]/-/g')"
+          [ "$[[ inputs.tag_latest ]]" = "true" ] && [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ] && TAGS="$TAGS --tag ${IMAGE_BASE}:latest"
+          ;;
+        semver)
+          [ -n "$CI_COMMIT_TAG" ] && TAGS="--tag ${IMAGE_BASE}:${CI_COMMIT_TAG}" || TAGS="--tag ${IMAGE_BASE}:${META_VERSION}"
+          ;;
+        custom)
+          for t in $[[ inputs.custom_tags ]]; do TAGS="$TAGS --tag ${IMAGE_BASE}:${t}"; done
+          ;;
+      esac
+
+      if [ "$[[ inputs.tag_strategy ]]" != "custom" ] && [ -n "$[[ inputs.custom_tags ]]" ]; then
+        for t in $[[ inputs.custom_tags ]]; do TAGS="$TAGS --tag ${IMAGE_BASE}:${t}"; done
+      fi
+
+      # Mirror to extra registry
+      if [ -n "$[[ inputs.extra_registry ]]" ]; then
+        EXTRA_BASE="$[[ inputs.extra_registry ]]/${META_NAME}"
+        ORIG="$TAGS"
+        for tag_arg in $ORIG; do
+          [ "$tag_arg" != "--tag" ] && TAGS="$TAGS --tag $(echo $tag_arg | sed "s|${IMAGE_BASE}|${EXTRA_BASE}|")"
+        done
+      fi
+
+      echo "$TAGS" | tr ' ' '\n' | grep -v '^--tag$' | sed 's/^/  /'
+
+    # ════════════════════════════════════════════════════════════════════
+    #  STEP 6 — Build flags
+    # ════════════════════════════════════════════════════════════════════
+    - |
+      BA="--build-arg BUILD_DATE=${BUILD_DATE} --build-arg VCS_REF=${VCS_REF}"
+      BA="$BA --build-arg SERVICE_NAME=${META_NAME} --build-arg SERVICE_VERSION=${META_VERSION}"
+      [ -n "$META_DESCRIPTION" ] && BA="$BA --build-arg SERVICE_DESCRIPTION=${META_DESCRIPTION}"
+      [ -n "$META_AUTHOR" ] && BA="$BA --build-arg SERVICE_AUTHOR=${META_AUTHOR}"
+      [ -n "$META_LICENSE" ] && BA="$BA --build-arg SERVICE_LICENSE=${META_LICENSE}"
+
+      if [ -n "$[[ inputs.build_args ]]" ]; then
+        echo "$[[ inputs.build_args ]]" | while IFS= read -r arg; do
+          [ -n "$arg" ] && BA="$BA --build-arg $arg"
+        done
+      fi
+
+      CF=""
+      if [ "$[[ inputs.cache_enabled ]]" = "true" ]; then
+        CACHE_REF="${[[ inputs.cache_image ]]:-${IMAGE_BASE}:buildcache}"
+        CF="--cache-from type=registry,ref=${CACHE_REF} --cache-to type=registry,ref=${CACHE_REF},mode=max"
+      fi
+
+      AF=""
+      [ "$[[ inputs.sbom_enabled ]]" = "true" ] && AF="$AF --sbom=true"
+      [ "$[[ inputs.provenance_enabled ]]" = "true" ] && AF="$AF --provenance=mode=$[[ inputs.provenance_mode ]]"
+
+      TF=""
+      [ -n "$[[ inputs.build_target ]]" ] && TF="--target $[[ inputs.build_target ]]"
+
+      LF="--label org.opencontainers.image.title=${META_NAME}"
+      LF="$LF --label org.opencontainers.image.version=${META_VERSION}"
+      LF="$LF --label org.opencontainers.image.created=${BUILD_DATE}"
+      LF="$LF --label org.opencontainers.image.revision=${CI_COMMIT_SHA}"
+      LF="$LF --label org.opencontainers.image.source=${CI_PROJECT_URL}"
+      LF="$LF --label io.pvh.build.language=${LANG}"
+      LF="$LF --label io.pvh.build.base-image=${RUNTIME_IMAGE}"
+      if [ "$IS_DHI_DISTROLESS" = "true" ]; then
+        LF="$LF --label security.dhi.enabled=true --label security.dhi.slsa.level=3"
+      fi
+
+      SHOULD_PUSH="${[[ inputs.push ]]}"
+      [ "${_DOCKER_PUSH:-}" = "false" ] && SHOULD_PUSH="false"
+      if [ "$SHOULD_PUSH" = "true" ]; then
+        OF="--push"
+      elif echo "$[[ inputs.platforms ]]" | grep -q ","; then
+        OF=""
+      else
+        OF="--load"
+      fi
+
+    # ════════════════════════════════════════════════════════════════════
+    #  STEP 7 — BUILD
+    # ════════════════════════════════════════════════════════════════════
+    - |
+      echo "══════════════════════════════════════════════════════"
+      echo "  BUILDING: $LANG | $RUNTIME_IMAGE"
+      echo "  Dockerfile: $[[ inputs.context ]]/${DOCKERFILE_TO_USE}"
+      echo "  Platforms:  $[[ inputs.platforms ]]"
+      echo "══════════════════════════════════════════════════════"
+
+      docker buildx build \
+        --file "$[[ inputs.context ]]/${DOCKERFILE_TO_USE}" \
+        --platform "$[[ inputs.platforms ]]" \
+        $TAGS $BA $CF $AF $TF $LF $OF \
+        "$[[ inputs.context ]]"
+
+      echo "BUILD SUCCESSFUL"
+
+    # ── Outputs ────────────────────────────────────────────────────────
+    - |
+      echo "IMAGE_BASE=${IMAGE_BASE}" >> build.env
+      if [ "$SHOULD_PUSH" = "true" ]; then
+        DIGEST=$(docker buildx imagetools inspect "${IMAGE_BASE}:${CI_COMMIT_SHORT_SHA}" \
+          --format '{{.Manifest.Digest}}' 2>/dev/null || echo "unknown")
+        echo "IMAGE_DIGEST=${DIGEST}" >> build.env
+      else
+        echo "IMAGE_DIGEST=local" >> build.env
+      fi
+      echo "IMAGE_TAG=${IMAGE_BASE}:${CI_COMMIT_SHORT_SHA}" >> build.env
+      echo "BUILD_LANGUAGE=${LANG}" >> build.env
+      echo "BUILD_RUNTIME_IMAGE=${RUNTIME_IMAGE}" >> build.env
+      echo "BUILD_DHI_ENABLED=${IS_DHI_DISTROLESS}" >> build.env
+
+      cat build.env | sed 's/^/  /'
+
+  after_script:
+    - docker buildx rm enterprise-builder 2>/dev/null || true
+
+  artifacts:
+    when: always
+    expire_in: 7 days
+    reports:
+      dotenv: build.env
+    paths:
+      - build.env
+      - "*/Dockerfile.generated"
