@@ -5,7 +5,7 @@
 # Dockerfile, builds the image, and pushes it. Scanning is handled by
 # separate components (snyk-scanner, tenable-scanner).
 #
-# Languages: bun · node · java-maven · java-gradle
+# Language:  bun (others via languages/*.yml)
 # Pattern:   5-stage golden path (deps-base → deps-dev → deps-prod → builder → production)
 # Jobs:      docker-build-lint (Hadolint) · docker-build (BuildKit)
 # =============================================================================
