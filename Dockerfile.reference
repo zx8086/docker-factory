@@ -95,11 +95,10 @@ COPY --from=builder --chown=65532:65532 /app/public ./public
 # 65532 is the standard nonroot user in distroless images
 USER 65532:65532
 
-# Set environment variables
+# Set environment variables (essential only - teams add their own if needed)
 ENV NODE_ENV=production \
     PORT=3000 \
-    HOST=0.0.0.0 \
-    TELEMETRY_MODE=otlp
+    HOST=0.0.0.0
 
 # Expose port
 EXPOSE 3000

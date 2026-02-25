@@ -66,7 +66,8 @@
 
     # ── Environment Variables ─────────────────────────────────────────────
     # Space-separated KEY=VALUE pairs for: ENV $ENV_VARS
-    ENV_VARS: "NODE_ENV=production PORT=3000 HOST=0.0.0.0 TELEMETRY_MODE=otlp"
+    # Only essential runtime vars - teams add their own via build_args if needed
+    ENV_VARS: "NODE_ENV=production PORT=3000 HOST=0.0.0.0"
 
     # ── Dockerfile JSON Arrays ────────────────────────────────────────────
     # These are JSON arrays for HEALTHCHECK CMD and ENTRYPOINT/CMD
