@@ -207,6 +207,12 @@ spec:
 ---
 
 # =============================================================================
+# Language Configuration Include
+# =============================================================================
+include:
+  - local: 'languages/$[[ inputs.language ]].yml'
+
+# =============================================================================
 # Shared base
 # =============================================================================
 .docker-build-base:
@@ -323,96 +329,26 @@ spec:
       LANG_VER="${[[ inputs.language_version ]]}"
       BASE_STRATEGY="${[[ inputs.base_image ]]}"
 
-      # ── Golden path variables (same structure, different values per language)
-      case "$LANG" in
-        bun)
-          BUILDER_IMAGE="oven/bun:${LANG_VER:-latest}-alpine"
-          SYSTEM_PACKAGES="ca-certificates dumb-init"
-          DEP_FILES="package.json bun.lock"
-          MANIFEST_FILE="package.json"
-          INSTALL_CMD="bun install --frozen-lockfile"
-          INSTALL_PROD_CMD="bun install --frozen-lockfile --production"
-          BUILD_CMD="bun run build 2>/dev/null || echo 'No build script'"
-          BUILD_CLEANUP=".git .github node_modules/.cache test/ tests/ *.test.* *.spec.* *.md docs/ coverage/ .vscode .idea *.log playwright-report/ test-results/"
-          CACHE_PATHS="/root/.bun/install/cache /root/.cache/bun"
-          RUNTIME_BINARY="/usr/local/bin/bun"
-          RUNTIME_COPY_FROM="oven/bun:${LANG_VER:-latest}-alpine"
-          SHARED_LIBS="/usr/lib/libgcc_s.so.1 /usr/lib/libstdc++.so.6"
-          NEEDS_MUSL="true"
-          APP_ARTIFACT_PATHS="src dist public"
-          PROD_DEP_PATH="node_modules"
-          HEALTHCHECK_CMD='["/usr/local/bin/bun", "--eval", "fetch('"'"'http://localhost:3000/health'"'"').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))"]'
-          ENTRYPOINT_CMD='["/usr/local/bin/bun", "src/index.ts"]'
-          DEFAULT_PORT="3000"
-          ENV_VARS="NODE_ENV=production PORT=3000 HOST=0.0.0.0"
-          ;;
-
-        node)
-          BUILDER_IMAGE="node:${LANG_VER:-20}-alpine"
-          SYSTEM_PACKAGES="ca-certificates dumb-init"
-          DEP_FILES="package.json package-lock.json"
-          MANIFEST_FILE="package.json"
-          INSTALL_CMD="npm ci"
-          INSTALL_PROD_CMD="npm ci --omit=dev"
-          BUILD_CMD="npm run build"
-          BUILD_CLEANUP=".git .github node_modules/.cache test/ tests/ *.test.* *.spec.* docs/ coverage/ .vscode .idea *.log"
-          CACHE_PATHS="/root/.npm"
-          RUNTIME_BINARY="/usr/local/bin/node"
-          RUNTIME_COPY_FROM="node:${LANG_VER:-20}-alpine"
-          SHARED_LIBS="/usr/lib/libgcc_s.so.1 /usr/lib/libstdc++.so.6"
-          NEEDS_MUSL="true"
-          APP_ARTIFACT_PATHS="dist"
-          PROD_DEP_PATH="node_modules"
-          HEALTHCHECK_CMD='["/usr/local/bin/node", "-e", "fetch('"'"'http://localhost:3000/health'"'"').then(r=>{process.exit(r.ok?0:1)}).catch(()=>process.exit(1))"]'
-          ENTRYPOINT_CMD='["/usr/local/bin/node", "dist/index.js"]'
-          DEFAULT_PORT="3000"
-          ENV_VARS="NODE_ENV=production PORT=3000"
-          ;;
-
-        java-maven)
-          BUILDER_IMAGE="maven:${LANG_VER:-3.9}-eclipse-temurin-17-alpine"
-          SYSTEM_PACKAGES="ca-certificates dumb-init"
-          DEP_FILES="pom.xml"
-          MANIFEST_FILE="pom.xml"
-          INSTALL_CMD="mvn dependency:go-offline -B"
-          INSTALL_PROD_CMD=""
-          BUILD_CMD="mvn clean package -DskipTests -B"
-          BUILD_CLEANUP=""
-          CACHE_PATHS="/root/.m2"
-          RUNTIME_BINARY=""
-          RUNTIME_COPY_FROM=""
-          SHARED_LIBS=""
-          NEEDS_MUSL="false"
-          APP_ARTIFACT_PATHS="target/*.jar"
-          PROD_DEP_PATH=""
-          HEALTHCHECK_CMD='["java", "-cp", "app.jar", "org.springframework.boot.loader.tools.MainMethodRunner", "--health"]'
-          ENTRYPOINT_CMD='["java", "-jar", "app.jar"]'
-          DEFAULT_PORT="8080"
-          ENV_VARS="JAVA_OPTS=-XX:+UseContainerSupport"
-          ;;
-
-        java-gradle)
-          BUILDER_IMAGE="gradle:${LANG_VER:-8.5}-jdk17-alpine"
-          SYSTEM_PACKAGES="ca-certificates dumb-init"
-          DEP_FILES="build.gradle* settings.gradle* gradle*"
-          MANIFEST_FILE="build.gradle"
-          INSTALL_CMD="gradle dependencies --no-daemon || true"
-          INSTALL_PROD_CMD=""
-          BUILD_CMD="gradle bootJar --no-daemon"
-          BUILD_CLEANUP=""
-          CACHE_PATHS="/home/gradle/.gradle"
-          RUNTIME_BINARY=""
-          RUNTIME_COPY_FROM=""
-          SHARED_LIBS=""
-          NEEDS_MUSL="false"
-          APP_ARTIFACT_PATHS="build/libs/*.jar"
-          PROD_DEP_PATH=""
-          HEALTHCHECK_CMD='["java", "-cp", "app.jar", "org.springframework.boot.loader.tools.MainMethodRunner", "--health"]'
-          ENTRYPOINT_CMD='["java", "-jar", "app.jar"]'
-          DEFAULT_PORT="8080"
-          ENV_VARS="JAVA_OPTS=-XX:+UseContainerSupport"
-          ;;
-      esac
+      # Variables for Bun (aligned to languages/bun.yml)
+      BUILDER_IMAGE="oven/bun:${LANG_VER}-alpine"
+      SYSTEM_PACKAGES="ca-certificates dumb-init"
+      DEP_FILES="package.json bun.lock"
+      MANIFEST_FILE="package.json"
+      INSTALL_CMD="bun install --frozen-lockfile"
+      INSTALL_PROD_CMD="bun install --frozen-lockfile --production"
+      BUILD_CMD="bun run generate-docs && bun run build"
+      BUILD_CLEANUP=".git .github node_modules/.cache test/ tests/ *.test.* *.spec.* *.md docs/ coverage/ .vscode .idea *.log playwright-report/ test-results/"
+      CACHE_PATHS="/root/.bun/install/cache /root/.cache/bun"
+      RUNTIME_BINARY="/usr/local/bin/bun"
+      RUNTIME_COPY_FROM="oven/bun:${LANG_VER}-alpine"
+      SHARED_LIBS="/usr/lib/libgcc_s.so.1 /usr/lib/libstdc++.so.6"
+      NEEDS_MUSL="true"
+      APP_ARTIFACT_PATHS="src dist public"
+      PROD_DEP_PATH="node_modules"
+      HEALTHCHECK_CMD='["/usr/local/bin/bun", "--eval", "fetch('"'"'http://localhost:3000/health'"'"').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))"]'
+      ENTRYPOINT_CMD='["/usr/local/bin/bun", "src/index.ts"]'
+      DEFAULT_PORT="3000"
+      ENV_VARS="NODE_ENV=production PORT=3000 HOST=0.0.0.0 TELEMETRY_MODE=otlp"
 
       # ── Runtime base image resolution ────────────────────────────────
       DHI_ENABLED="${[[ inputs.dhi_enabled ]]}"
@@ -421,29 +357,15 @@ spec:
       case "$BASE_STRATEGY" in
         distroless)
           if [ "$DHI_ENABLED" = "true" ]; then
-            if [ -n "$[[ inputs.dhi_image ]]" ]; then
-              RUNTIME_IMAGE="${[[ inputs.dhi_image ]]}:${DHI_TAG}"
-            else
-              case "$LANG" in
-                bun|node)              RUNTIME_IMAGE="dhi.io/static:${DHI_TAG}" ;;
-                java-maven|java-gradle) RUNTIME_IMAGE="dhi.io/java17:${DHI_TAG}" ;;
-              esac
-            fi
+            RUNTIME_IMAGE="${[[ inputs.dhi_image ]]:-dhi.io/static}:${DHI_TAG}"
             export IS_DHI_DISTROLESS="true"
           else
-            case "$LANG" in
-              bun|node)              RUNTIME_IMAGE="gcr.io/distroless/nodejs20-debian12" ;;
-              java-maven|java-gradle) RUNTIME_IMAGE="gcr.io/distroless/java17-debian12" ;;
-            esac
+            RUNTIME_IMAGE="gcr.io/distroless/nodejs20-debian12"
             export IS_DHI_DISTROLESS="false"
           fi
           ;;
         alpine)
-          case "$LANG" in
-            bun)                   RUNTIME_IMAGE="oven/bun:${LANG_VER:-latest}-alpine" ;;
-            node)                  RUNTIME_IMAGE="node:${LANG_VER:-20}-alpine" ;;
-            java-maven|java-gradle) RUNTIME_IMAGE="eclipse-temurin:17-jre-alpine" ;;
-          esac
+          RUNTIME_IMAGE="oven/bun:${LANG_VER}-alpine"
           export IS_DHI_DISTROLESS="false"
           ;;
         custom)
@@ -453,7 +375,7 @@ spec:
           ;;
       esac
 
-      echo "  Language: $LANG (${LANG_VER:-latest})"
+      echo "  Language: $LANG (${LANG_VER})"
       echo "  Builder:  $BUILDER_IMAGE"
       echo "  Runtime:  $RUNTIME_IMAGE"
       echo "  DHI:      $IS_DHI_DISTROLESS"
@@ -679,28 +601,14 @@ spec:
       META_LICENSE=""
       CTX="${[[ inputs.context ]]}"
 
-      case "$LANG" in
-        bun|node)
-          if [ -f "$CTX/package.json" ]; then
-            META_NAME=$(grep '"name"' "$CTX/package.json" | head -1 | cut -d'"' -f4)
-            META_VERSION=$(grep '"version"' "$CTX/package.json" | head -1 | cut -d'"' -f4)
-            META_DESCRIPTION=$(grep '"description"' "$CTX/package.json" | head -1 | cut -d'"' -f4)
-            META_AUTHOR=$(grep '"author"' "$CTX/package.json" | head -1 | cut -d'"' -f4)
-            META_LICENSE=$(grep '"license"' "$CTX/package.json" | head -1 | cut -d'"' -f4)
-          fi
-          ;;
-        java-maven)
-          if [ -f "$CTX/pom.xml" ]; then
-            META_NAME=$(grep -m1 '<artifactId>' "$CTX/pom.xml" | sed 's/.*<artifactId>\(.*\)<\/artifactId>.*/\1/')
-            META_VERSION=$(grep -m1 '<version>' "$CTX/pom.xml" | sed 's/.*<version>\(.*\)<\/version>.*/\1/')
-          fi
-          ;;
-        java-gradle)
-          if [ -f "$CTX/build.gradle" ]; then
-            META_VERSION=$(grep "^version" "$CTX/build.gradle" | head -1 | cut -d"'" -f2 || echo "0.0.0")
-          fi
-          ;;
-      esac
+      # Extract metadata from package.json
+      if [ -f "$CTX/package.json" ]; then
+        META_NAME=$(grep '"name"' "$CTX/package.json" | head -1 | cut -d'"' -f4)
+        META_VERSION=$(grep '"version"' "$CTX/package.json" | head -1 | cut -d'"' -f4)
+        META_DESCRIPTION=$(grep '"description"' "$CTX/package.json" | head -1 | cut -d'"' -f4)
+        META_AUTHOR=$(grep '"author"' "$CTX/package.json" | head -1 | cut -d'"' -f4)
+        META_LICENSE=$(grep '"license"' "$CTX/package.json" | head -1 | cut -d'"' -f4)
+      fi
 
       BUILD_DATE=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
       VCS_REF="${CI_COMMIT_SHORT_SHA}"
