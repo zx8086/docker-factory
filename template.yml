@@ -19,6 +19,12 @@ spec:
       options: [bun]
       default: bun
 
+    # ── Application ───────────────────────────────────────────────────
+    port:
+      type: string
+      description: "Application port (used in EXPOSE, ENV, healthcheck)"
+      default: "3000"
+
     # ── Stage & Job ────────────────────────────────────────────────────
     stage:
       type: string
@@ -216,9 +222,16 @@ include:
       # LANG, LANG_VER, BUILDER_IMAGE, INSTALL_CMD, BUILD_CMD, etc.
       export IS_DHI_DISTROLESS="true"
 
+      # Override port-related variables with input
+      APP_PORT="${[[ inputs.port ]]}"
+      DEFAULT_PORT="$APP_PORT"
+      ENV_VARS="NODE_ENV=production PORT=$APP_PORT HOST=0.0.0.0"
+      HEALTHCHECK_CMD="[\"/usr/local/bin/bun\", \"--eval\", \"fetch('http://localhost:${APP_PORT}/health').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))\"]"
+
       echo "  Language: $LANG ($LANG_VER)"
       echo "  Builder:  $BUILDER_IMAGE"
       echo "  Runtime:  $RUNTIME_IMAGE (DHI)"
+      echo "  Port:     $APP_PORT"
 
     # ════════════════════════════════════════════════════════════════════
     #  STEP 2 — Verify base image (optional)
