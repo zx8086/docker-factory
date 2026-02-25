@@ -1,0 +1,51 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Overview
+
+GitLab CI/CD component that generates and builds Docker images using a golden path pattern. Teams include this component in their `.gitlab-ci.yml` rather than writing Dockerfiles.
+
+## Architecture
+
+**5-Stage Golden Path Pattern:**
+1. `deps-base` — Alpine base with system dependencies (ca-certificates, dumb-init)
+2. `deps-dev` — All dependencies installed (for building)
+3. `deps-prod` — Production dependencies only
+4. `builder` — Build application, clean artifacts
+5. `production` — DHI distroless runtime with only what's needed
+
+**File Structure:**
+```
+├── template.yml           # Orchestrator component
+├── languages/
+│   └── bun.yml           # Bun-specific config (pinned 1.3.9, DHI default)
+├── Dockerfile.reference  # Documents expected generated output
+└── docs/plans/           # Design and implementation docs
+```
+
+**Language Configuration:**
+- Each language gets its own `languages/<lang>.yml`
+- Template includes via `include: local: 'languages/$[[ inputs.language ]].yml'`
+- Currently supported: `bun` (port 3000, outputs src/dist/public)
+
+## Key Defaults (Bun Golden Path)
+
+| Setting | Value |
+|---------|-------|
+| Bun version | 1.3.9 (pinned) |
+| Base image | DHI distroless |
+| DHI tag | 20230311 (pinned) |
+| Build command | `bun run generate-docs && bun run build` |
+| TELEMETRY_MODE | otlp |
+
+## Jobs Produced
+
+- `$[[ inputs.job_name ]]-lint` — Hadolint validation
+- `$[[ inputs.job_name ]]` — BuildKit multi-platform build
+
+## Adding a New Language
+
+1. Create `languages/<language>.yml` with required variables
+2. Add language to `options:` in template.yml
+3. Add runtime image cases if needed
