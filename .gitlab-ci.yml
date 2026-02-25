@@ -1,0 +1,54 @@
+# =============================================================================
+# Docker Build Component
+# =============================================================================
+
+include:
+  - component: $CI_SERVER_FQDN/pvhcorp/b2b/platform-components/df-factory/template@main
+    inputs:
+      language: bun
+      builder_image: "oven/bun:1.3.9-alpine"
+      registry: registry.example.com/my-app
+      registry_user: $REGISTRY_USER
+      registry_password: $REGISTRY_PASS
+      entrypoint: "src/index.ts"
+      port: "3000"
+
+stages:
+  - build
+  - test
+
+workflow:
+  rules:
+    - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG
+
+# =============================================================================
+# Integration Tests - Run container and test endpoints
+# =============================================================================
+integration-test:
+  stage: test
+  image: docker:27-cli
+  services:
+    - name: docker:27-dind
+      alias: docker
+  needs:
+    - job: docker-build
+      artifacts: true
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+  before_script:
+    - source build.env
+    - echo "Testing: $IMAGE_TAG"
+    - echo "$REGISTRY_PASS" | docker login -u "$REGISTRY_USER" --password-stdin "${IMAGE_TAG%%/*}"
+  script:
+    - docker run -d --name test-app -p 3000:3000 "$IMAGE_TAG"
+    - sleep 5
+
+    # Test using curl sidecar (works with distroless - no shell needed)
+    - |
+      docker run --rm --network container:test-app curlimages/curl:latest \
+        -sf http://localhost:3000/health && echo "✓ Health OK"
+      docker run --rm --network container:test-app curlimages/curl:latest \
+        -sf http://localhost:3000/ && echo "✓ Root OK"
+  after_script:
+    - docker rm -f test-app 2>/dev/null || true

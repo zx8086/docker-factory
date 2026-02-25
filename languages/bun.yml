@@ -4,33 +4,22 @@
 
 .language-config:
   variables:
-    # ── System Dependencies ──────────────────────────────────────────────
+    # ── System Dependencies ─────────────────────────────────────────────────
     SYSTEM_PACKAGES: "ca-certificates dumb-init"
 
-    # ── Dependency Files ─────────────────────────────────────────────────
+    # ── Dependency Management ───────────────────────────────────────────────
     DEP_FILES: "package.json bun.lock"
-
-    # ── Install Commands ─────────────────────────────────────────────────
     INSTALL_CMD: "bun install --frozen-lockfile"
-    INSTALL_PROD_CMD: "bun install --frozen-lockfile --production"
+    INSTALL_PROD_FLAG: "--production"
 
-    # ── Build ────────────────────────────────────────────────────────────
+    # ── Build ───────────────────────────────────────────────────────────────
     BUILD_CMD: "bun run generate-docs && bun run build"
-    BUILD_CLEANUP: >-
-      .git .github node_modules/.cache
-      test/ tests/ *.test.* *.spec.*
-      *.md docs/ coverage/
-      .vscode .idea *.log
-      playwright-report/ test-results/
-
-    # ── Cache Paths ──────────────────────────────────────────────────────
     CACHE_PATHS: "/root/.bun/install/cache /root/.cache/bun"
 
-    # ── Runtime Dependencies ─────────────────────────────────────────────
+    # ── Runtime (what to copy to distroless) ────────────────────────────────
     RUNTIME_BINARY: "/usr/local/bin/bun"
     SHARED_LIBS: "/usr/lib/libgcc_s.so.1 /usr/lib/libstdc++.so.6"
-    NEEDS_MUSL: "true"
 
-    # ── Application ──────────────────────────────────────────────────────
+    # ── Application Artifacts ───────────────────────────────────────────────
     APP_ARTIFACT_PATHS: "src public"
     PROD_DEP_PATH: "node_modules"

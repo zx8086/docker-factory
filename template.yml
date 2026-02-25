@@ -1,13 +1,6 @@
 # =============================================================================
 # Docker Build — GitLab CI/CD Component
-# =============================================================================
-# Teams don't write Dockerfiles. This component generates the golden path
-# Dockerfile, builds the image, and pushes it. Scanning is handled by
-# separate components (snyk-scanner, tenable-scanner).
-#
-# Language:  bun (others via languages/*.yml)
 # Pattern:   5-stage golden path (deps-base → deps-dev → deps-prod → builder → production)
-# Job:       docker-build (BuildKit)
 # =============================================================================
 
 spec:
@@ -19,10 +12,10 @@ spec:
       options: [bun]
       default: bun
 
-    language_version:
+    builder_image:
       type: string
-      description: "Runtime version (e.g., '1.3.9' for Bun)"
-      default: "1.3.9"
+      description: "Builder image (e.g. oven/bun:1.3.9-alpine). Teams can pin their own version."
+      default: "oven/bun:1.3.9-alpine"
 
     runtime_image:
       type: string
@@ -91,19 +84,10 @@ spec:
       description: "Registry password"
       default: ""
 
-    extra_registry:
-      type: string
-      description: "Optional second registry URL"
-      default: ""
-
     # ── Tags ───────────────────────────────────────────────────────────
-    tag_strategy:
-      type: string
-      options: [auto, branch, semver, custom]
-      default: auto
-
     custom_tags:
       type: string
+      description: "Additional tags (space-separated)"
       default: ""
 
     tag_latest:
@@ -153,13 +137,11 @@ spec:
       type: string
       default: "30 minutes"
 
----
-
 # =============================================================================
 # Language Configuration Include
 # =============================================================================
 include:
-  - local: 'languages/$[[ inputs.language ]].yml'
+  - local: "languages/$[[ inputs.language ]].yml"
 
 # =============================================================================
 # Shared base
@@ -203,16 +185,10 @@ include:
       echo "  Docker Build: $[[ inputs.language ]] | DHI distroless"
       echo "══════════════════════════════════════════════════════"
 
-      # Primary registry
+      # Registry auth
       if [ -n "$[[ inputs.registry_user ]]" ] && [ -n "$[[ inputs.registry_password ]]" ]; then
         echo "$[[ inputs.registry_password ]]" | docker login -u "$[[ inputs.registry_user ]]" \
           --password-stdin $(echo "$[[ inputs.registry ]]" | sed 's|/.*||') 2>/dev/null
-      fi
-
-      # Extra registry
-      if [ -n "$[[ inputs.extra_registry ]]" ] && [ -n "${EXTRA_REGISTRY_USER:-}" ]; then
-        echo "${EXTRA_REGISTRY_PASSWORD}" | docker login -u "${EXTRA_REGISTRY_USER}" \
-          --password-stdin "$[[ inputs.extra_registry ]]" 2>/dev/null || true
       fi
 
     # ── BuildX ─────────────────────────────────────────────────────────
@@ -228,22 +204,33 @@ include:
     #  STEP 1 — Language variables (from languages/*.yml via extends)
     # ════════════════════════════════════════════════════════════════════
     - |
-      # Variables from inputs (single source of truth)
+      # Variables from inputs
       LANG="${[[ inputs.language ]]}"
-      LANG_VER="${[[ inputs.language_version ]]}"
-      BUILDER_IMAGE="oven/bun:${LANG_VER}-alpine"
-      RUNTIME_COPY_FROM="oven/bun:${LANG_VER}-alpine"
       RUNTIME_IMAGE="${[[ inputs.runtime_image ]]}"
-      ENTRYPOINT_CMD='["/usr/local/bin/bun", "$[[ inputs.entrypoint ]]"]'
+      APP_PORT="${[[ inputs.port ]]}"
       export IS_DHI_DISTROLESS="true"
 
-      # Override port-related variables with input
-      APP_PORT="${[[ inputs.port ]]}"
-      DEFAULT_PORT="$APP_PORT"
-      ENV_VARS="NODE_ENV=production PORT=$APP_PORT HOST=0.0.0.0"
-      HEALTHCHECK_CMD="[\"/usr/local/bin/bun\", \"--eval\", \"fetch('http://localhost:${APP_PORT}/health').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))\"]"
+      # Builder image from input (teams can override)
+      BUILDER_IMAGE="$[[ inputs.builder_image ]]"
+      RUNTIME_COPY_FROM="$[[ inputs.builder_image ]]"
 
-      echo "  Language: $LANG ($LANG_VER)"
+      # Derive prod install from base + flag
+      INSTALL_PROD_CMD="${INSTALL_CMD} ${INSTALL_PROD_FLAG}"
+
+      # Derive ENV_VARS from port input
+      ENV_VARS="NODE_ENV=production PORT=${APP_PORT} HOST=0.0.0.0"
+
+      # Hardcode for bun (musl linker always needed)
+      NEEDS_MUSL="true"
+
+      # BUILD_CLEANUP is constant (same for all languages)
+      BUILD_CLEANUP=".git .github node_modules/.cache test/ tests/ *.test.* *.spec.* *.md docs/ coverage/ .vscode .idea *.log playwright-report/ test-results/"
+
+      # Derive healthcheck and entrypoint from inputs
+      HEALTHCHECK_CMD="[\"/usr/local/bin/bun\", \"--eval\", \"fetch('http://localhost:${APP_PORT}/health').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))\"]"
+      ENTRYPOINT_CMD='["/usr/local/bin/bun", "$[[ inputs.entrypoint ]]"]'
+
+      echo "  Language: $LANG"
       echo "  Builder:  $BUILDER_IMAGE"
       echo "  Runtime:  $RUNTIME_IMAGE (DHI)"
       echo "  Port:     $APP_PORT"
@@ -391,12 +378,7 @@ include:
 
         # Application artifacts
         for artifact in $APP_ARTIFACT_PATHS; do
-          if echo "$artifact" | grep -q '\*'; then
-            # Glob (e.g. target/*.jar) — rename to app.jar for Java
-            echo "COPY --from=builder --chown=65532:65532 /app/${artifact} app.jar" >> "$GEN_FILE"
-          else
-            echo "COPY --from=builder --chown=65532:65532 /app/${artifact} ./${artifact} 2>/dev/null || true" >> "$GEN_FILE"
-          fi
+          echo "COPY --from=builder --chown=65532:65532 /app/${artifact} ./${artifact}" >> "$GEN_FILE"
         done
 
         # User, env, port
@@ -407,7 +389,7 @@ include:
           for ev in $ENV_VARS; do ENV_LINE="$ENV_LINE $ev"; done
           echo "$ENV_LINE" >> "$GEN_FILE"
         fi
-        echo "EXPOSE ${DEFAULT_PORT}" >> "$GEN_FILE"
+        echo "EXPOSE ${APP_PORT}" >> "$GEN_FILE"
 
         # Health check
         if [ -n "$HEALTHCHECK_CMD" ]; then
@@ -504,7 +486,7 @@ include:
       echo "  Name: $META_NAME | Version: $META_VERSION"
 
     # ════════════════════════════════════════════════════════════════════
-    #  STEP 5 — Compute tags
+    #  STEP 5 — Compute tags (auto strategy)
     # ════════════════════════════════════════════════════════════════════
     - |
       if [ -n "$[[ inputs.image_name ]]" ]; then
@@ -513,45 +495,23 @@ include:
         IMAGE_BASE="$[[ inputs.registry ]]"
       fi
 
-      TAGS=""
-      case "$[[ inputs.tag_strategy ]]" in
-        auto)
-          TAGS="--tag ${IMAGE_BASE}:${CI_COMMIT_SHORT_SHA}"
-          [ -n "$CI_COMMIT_BRANCH" ] && TAGS="$TAGS --tag ${IMAGE_BASE}:$(echo $CI_COMMIT_BRANCH | sed 's/[^a-zA-Z0-9._-]/-/g')"
-          if [ -n "$CI_COMMIT_TAG" ]; then
-            TAGS="$TAGS --tag ${IMAGE_BASE}:${CI_COMMIT_TAG}"
-            MINOR=$(echo "$CI_COMMIT_TAG" | grep -oP '^v?\K[0-9]+\.[0-9]+' || true)
-            [ -n "$MINOR" ] && TAGS="$TAGS --tag ${IMAGE_BASE}:${MINOR}"
-          fi
-          if [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ] && [ "$META_VERSION" != "0.0.0" ]; then
-            TAGS="$TAGS --tag ${IMAGE_BASE}:${META_VERSION}"
-          fi
-          [ "$[[ inputs.tag_latest ]]" = "true" ] && [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ] && TAGS="$TAGS --tag ${IMAGE_BASE}:latest"
-          ;;
-        branch)
-          TAGS="--tag ${IMAGE_BASE}:$(echo ${CI_COMMIT_BRANCH:-$CI_COMMIT_TAG} | sed 's/[^a-zA-Z0-9._-]/-/g')"
-          [ "$[[ inputs.tag_latest ]]" = "true" ] && [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ] && TAGS="$TAGS --tag ${IMAGE_BASE}:latest"
-          ;;
-        semver)
-          [ -n "$CI_COMMIT_TAG" ] && TAGS="--tag ${IMAGE_BASE}:${CI_COMMIT_TAG}" || TAGS="--tag ${IMAGE_BASE}:${META_VERSION}"
-          ;;
-        custom)
-          for t in $[[ inputs.custom_tags ]]; do TAGS="$TAGS --tag ${IMAGE_BASE}:${t}"; done
-          ;;
-      esac
+      # Always tag with commit SHA
+      TAGS="--tag ${IMAGE_BASE}:${CI_COMMIT_SHORT_SHA}"
 
-      if [ "$[[ inputs.tag_strategy ]]" != "custom" ] && [ -n "$[[ inputs.custom_tags ]]" ]; then
-        for t in $[[ inputs.custom_tags ]]; do TAGS="$TAGS --tag ${IMAGE_BASE}:${t}"; done
-      fi
+      # Tag with branch name (sanitized)
+      [ -n "$CI_COMMIT_BRANCH" ] && TAGS="$TAGS --tag ${IMAGE_BASE}:$(echo $CI_COMMIT_BRANCH | sed 's/[^a-zA-Z0-9._-]/-/g')"
 
-      # Mirror to extra registry
-      if [ -n "$[[ inputs.extra_registry ]]" ]; then
-        EXTRA_BASE="$[[ inputs.extra_registry ]]/${META_NAME}"
-        ORIG="$TAGS"
-        for tag_arg in $ORIG; do
-          [ "$tag_arg" != "--tag" ] && TAGS="$TAGS --tag $(echo $tag_arg | sed "s|${IMAGE_BASE}|${EXTRA_BASE}|")"
-        done
-      fi
+      # Tag with git tag if present
+      [ -n "$CI_COMMIT_TAG" ] && TAGS="$TAGS --tag ${IMAGE_BASE}:${CI_COMMIT_TAG}"
+
+      # Tag with version from package.json on default branch
+      [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ] && [ "$META_VERSION" != "0.0.0" ] && TAGS="$TAGS --tag ${IMAGE_BASE}:${META_VERSION}"
+
+      # Tag latest on default branch
+      [ "$[[ inputs.tag_latest ]]" = "true" ] && [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ] && TAGS="$TAGS --tag ${IMAGE_BASE}:latest"
+
+      # Custom tags (if any)
+      for t in $[[ inputs.custom_tags ]]; do TAGS="$TAGS --tag ${IMAGE_BASE}:${t}"; done
 
       echo "$TAGS" | tr ' ' '\n' | grep -v '^--tag$' | sed 's/^/  /'
 
