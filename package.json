@@ -1,0 +1,13 @@
+{
+  "name": "df-factory-test",
+  "version": "1.0.0",
+  "description": "Test app for docker-build golden path",
+  "scripts": {
+    "start": "bun src/index.ts",
+    "generate-docs": "echo 'No docs to generate'",
+    "build": "echo 'No build step needed'"
+  },
+  "dependencies": {
+    "zod": "^3.24.0"
+  }
+}
