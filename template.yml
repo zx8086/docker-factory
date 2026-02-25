@@ -326,7 +326,7 @@ include:
     # ════════════════════════════════════════════════════════════════════
     - |
       LANG="${[[ inputs.language ]]}"
-      LANG_VER="${[[ inputs.language_version ]]}"
+      LANG_VER="${[[ inputs.language_version ]]:-1.3.9}"
       BASE_STRATEGY="${[[ inputs.base_image ]]}"
 
       # Variables for Bun (aligned to languages/bun.yml)
