@@ -19,6 +19,21 @@ spec:
       options: [bun]
       default: bun
 
+    language_version:
+      type: string
+      description: "Runtime version (e.g., '1.3.9' for Bun)"
+      default: "1.3.9"
+
+    runtime_image:
+      type: string
+      description: "Distroless base image for production"
+      default: "dhi.io/static:20230311"
+
+    entrypoint:
+      type: string
+      description: "Application entry file"
+      default: "src/index.ts"
+
     # ── Application ───────────────────────────────────────────────────
     port:
       type: string
@@ -46,11 +61,6 @@ spec:
       type: string
       description: "Docker build context path"
       default: "."
-
-    build_target:
-      type: string
-      description: "Multi-stage target (default: production)"
-      default: "production"
 
     generate_dockerfile:
       type: boolean
@@ -218,8 +228,13 @@ include:
     #  STEP 1 — Language variables (from languages/*.yml via extends)
     # ════════════════════════════════════════════════════════════════════
     - |
-      # All variables come from .language-config (languages/$LANG.yml)
-      # LANG, LANG_VER, BUILDER_IMAGE, INSTALL_CMD, BUILD_CMD, etc.
+      # Variables from inputs (single source of truth)
+      LANG="${[[ inputs.language ]]}"
+      LANG_VER="${[[ inputs.language_version ]]}"
+      BUILDER_IMAGE="oven/bun:${LANG_VER}-alpine"
+      RUNTIME_COPY_FROM="oven/bun:${LANG_VER}-alpine"
+      RUNTIME_IMAGE="${[[ inputs.runtime_image ]]}"
+      ENTRYPOINT_CMD='["/usr/local/bin/bun", "$[[ inputs.entrypoint ]]"]'
       export IS_DHI_DISTROLESS="true"
 
       # Override port-related variables with input
@@ -434,6 +449,27 @@ include:
       DEOF
         fi
 
+        # ── Stage 6: debug (optional) ─────────────────────────────────
+        # Extends production with shell for dev/staging troubleshooting
+        # HTTP debugging: use Bun's native fetch (same as health check)
+        cat >> "$GEN_FILE" << 'DEOF'
+
+      # =============================================================================
+      # Debug Stage - Auto-selected for dev/staging (non-production branches)
+      # =============================================================================
+      # HTTP debugging: use Bun's native fetch
+      #   docker exec <container> bun --eval "fetch('http://localhost:3000/health').then(r=>r.text()).then(console.log)"
+      FROM production AS debug
+
+      # Copy busybox shell and utilities from Alpine
+      COPY --from=deps-base /bin/busybox /bin/busybox
+      COPY --from=deps-base /bin/sh /bin/sh
+
+      # Debug-specific labels
+      LABEL security.debug.enabled="true" \
+            security.debug.warning="NOT FOR PRODUCTION USE - has shell access"
+      DEOF
+
         echo ""
         echo "── Generated Dockerfile ──"
         cat "$GEN_FILE"
@@ -541,8 +577,17 @@ include:
         CF="--cache-from type=registry,ref=${CACHE_REF} --cache-to type=registry,ref=${CACHE_REF},mode=max"
       fi
 
-      TF=""
-      [ -n "$[[ inputs.build_target ]]" ] && TF="--target $[[ inputs.build_target ]]"
+      # Auto-select build target based on environment (golden path enforced)
+      # Production: main/master branch OR tagged release → distroless, no shell
+      # Debug: everything else (develop, staging, feature, MRs) → has shell for troubleshooting
+      if [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ] || [ -n "$CI_COMMIT_TAG" ]; then
+        BUILD_TARGET="production"
+        echo "  Target: production (distroless, no shell)"
+      else
+        BUILD_TARGET="debug"
+        echo "  Target: debug (has shell for troubleshooting)"
+      fi
+      TF="--target $BUILD_TARGET"
 
       LF="--label org.opencontainers.image.title=${META_NAME}"
       LF="$LF --label org.opencontainers.image.version=${META_VERSION}"
