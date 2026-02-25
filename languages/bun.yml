@@ -61,15 +61,12 @@
     APP_ARTIFACT_PATHS: "src public"
     PROD_DEP_PATH: "node_modules"
 
-    # ── Network ───────────────────────────────────────────────────────────
+    # ── Network & Runtime ─────────────────────────────────────────────────
+    # Port 3000 is the Bun golden path standard (hardcoded in multiple places
+    # below due to YAML limitations - change all if overriding)
     DEFAULT_PORT: "3000"
-
-    # ── Environment Variables ─────────────────────────────────────────────
-    # Space-separated KEY=VALUE pairs for: ENV $ENV_VARS
-    # Only essential runtime vars - teams add their own via build_args if needed
     ENV_VARS: "NODE_ENV=production PORT=3000 HOST=0.0.0.0"
-
-    # ── Dockerfile JSON Arrays ────────────────────────────────────────────
-    # These are JSON arrays for HEALTHCHECK CMD and ENTRYPOINT/CMD
     HEALTHCHECK_CMD: '["/usr/local/bin/bun", "--eval", "fetch(''http://localhost:3000/health'').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))"]'
+
+    # ── Entrypoint ────────────────────────────────────────────────────────
     ENTRYPOINT_CMD: '["/usr/local/bin/bun", "src/index.ts"]'
