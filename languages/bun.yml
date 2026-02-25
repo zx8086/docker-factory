@@ -1,50 +1,46 @@
 # =============================================================================
 # Bun Language Configuration
 # =============================================================================
-# Aligned to proven Dockerfile reference (DHI distroless, pinned versions)
-# Used by template.yml via: include: local: 'languages/$[[ inputs.language ]].yml'
+# Extended by template.yml main job via: extends: .language-config
+# All values are pinned golden path defaults - no inputs.
 # =============================================================================
-
-spec:
-  inputs:
-    language_version:
-      type: string
-      description: "Bun version (e.g. '1.3.9'). Empty uses pinned default."
-      default: "1.3.9"
-
----
 
 .language-config:
   variables:
-    # ── Builder ────────────────────────────────────────────────────────────
+    # ── Pinned Versions ───────────────────────────────────────────────────
     LANG: "bun"
-    BUILDER_IMAGE: "oven/bun:${LANG_VER:-1.3.9}-alpine"
+    LANG_VER: "1.3.9"
+    DHI_IMAGE: "dhi.io/static"
+    DHI_TAG: "20230311"
+
+    # ── Builder ───────────────────────────────────────────────────────────
+    BUILDER_IMAGE: "oven/bun:1.3.9-alpine"
     SYSTEM_PACKAGES: "ca-certificates dumb-init"
     DEP_FILES: "package.json bun.lock"
     MANIFEST_FILE: "package.json"
 
-    # ── Install & Build ────────────────────────────────────────────────────
+    # ── Install & Build ───────────────────────────────────────────────────
     INSTALL_CMD: "bun install --frozen-lockfile"
     INSTALL_PROD_CMD: "bun install --frozen-lockfile --production"
     BUILD_CMD: "bun run generate-docs && bun run build"
     BUILD_CLEANUP: ".git .github node_modules/.cache test/ tests/ *.test.* *.spec.* *.md docs/ coverage/ .vscode .idea *.log playwright-report/ test-results/"
 
-    # ── Cache ──────────────────────────────────────────────────────────────
+    # ── Cache ─────────────────────────────────────────────────────────────
     CACHE_PATHS: "/root/.bun/install/cache /root/.cache/bun"
 
-    # ── Runtime (DHI distroless only) ────────────────────────────────────
+    # ── Runtime ───────────────────────────────────────────────────────────
     RUNTIME_IMAGE: "dhi.io/static:20230311"
     RUNTIME_BINARY: "/usr/local/bin/bun"
-    RUNTIME_COPY_FROM: "oven/bun:${LANG_VER:-1.3.9}-alpine"
+    RUNTIME_COPY_FROM: "oven/bun:1.3.9-alpine"
     SHARED_LIBS: "/usr/lib/libgcc_s.so.1 /usr/lib/libstdc++.so.6"
     NEEDS_MUSL: "true"
 
-    # ── Application ────────────────────────────────────────────────────────
+    # ── Application ───────────────────────────────────────────────────────
     APP_ARTIFACT_PATHS: "src dist public"
     PROD_DEP_PATH: "node_modules"
     DEFAULT_PORT: "3000"
     ENV_VARS: "NODE_ENV=production PORT=3000 HOST=0.0.0.0 TELEMETRY_MODE=otlp"
 
-    # ── Health & Entrypoint ────────────────────────────────────────────────
+    # ── Health & Entrypoint ───────────────────────────────────────────────
     HEALTHCHECK_CMD: '["/usr/local/bin/bun", "--eval", "fetch('"'"'http://localhost:3000/health'"'"').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))"]'
     ENTRYPOINT_CMD: '["/usr/local/bin/bun", "src/index.ts"]'

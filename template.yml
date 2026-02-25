@@ -160,7 +160,9 @@ include:
 #  Docker Build & Push
 # =============================================================================
 "$[[ inputs.job_name ]]":
-  extends: .docker-build-base
+  extends:
+    - .docker-build-base
+    - .language-config
   stage: $[[ inputs.stage ]]
   needs: []
   allow_failure: $[[ inputs.allow_failure ]]
@@ -211,42 +213,14 @@ include:
 
   script:
     # ════════════════════════════════════════════════════════════════════
-    #  STEP 1 — Language-specific variables
+    #  STEP 1 — Language variables (from languages/*.yml via extends)
     # ════════════════════════════════════════════════════════════════════
     - |
-      LANG="${[[ inputs.language ]]}"
-
-      # ── Pinned versions (golden path) ───────────────────────────────
-      LANG_VER="1.3.9"
-      DHI_IMAGE="dhi.io/static"
-      DHI_TAG="20230311"
-
-      # Variables for Bun (aligned to languages/bun.yml)
-      BUILDER_IMAGE="oven/bun:${LANG_VER}-alpine"
-      SYSTEM_PACKAGES="ca-certificates dumb-init"
-      DEP_FILES="package.json bun.lock"
-      MANIFEST_FILE="package.json"
-      INSTALL_CMD="bun install --frozen-lockfile"
-      INSTALL_PROD_CMD="bun install --frozen-lockfile --production"
-      BUILD_CMD="bun run generate-docs && bun run build"
-      BUILD_CLEANUP=".git .github node_modules/.cache test/ tests/ *.test.* *.spec.* *.md docs/ coverage/ .vscode .idea *.log playwright-report/ test-results/"
-      CACHE_PATHS="/root/.bun/install/cache /root/.cache/bun"
-      RUNTIME_BINARY="/usr/local/bin/bun"
-      RUNTIME_COPY_FROM="oven/bun:${LANG_VER}-alpine"
-      SHARED_LIBS="/usr/lib/libgcc_s.so.1 /usr/lib/libstdc++.so.6"
-      NEEDS_MUSL="true"
-      APP_ARTIFACT_PATHS="src dist public"
-      PROD_DEP_PATH="node_modules"
-      HEALTHCHECK_CMD='["/usr/local/bin/bun", "--eval", "fetch('"'"'http://localhost:3000/health'"'"').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))"]'
-      ENTRYPOINT_CMD='["/usr/local/bin/bun", "src/index.ts"]'
-      DEFAULT_PORT="3000"
-      ENV_VARS="NODE_ENV=production PORT=3000 HOST=0.0.0.0 TELEMETRY_MODE=otlp"
-
-      # ── DHI Runtime (always distroless) ──────────────────────────────
-      RUNTIME_IMAGE="${DHI_IMAGE}:${DHI_TAG}"
+      # All variables come from .language-config (languages/$LANG.yml)
+      # LANG, LANG_VER, BUILDER_IMAGE, INSTALL_CMD, BUILD_CMD, etc.
       export IS_DHI_DISTROLESS="true"
 
-      echo "  Language: $LANG (${LANG_VER})"
+      echo "  Language: $LANG ($LANG_VER)"
       echo "  Builder:  $BUILDER_IMAGE"
       echo "  Runtime:  $RUNTIME_IMAGE (DHI)"
 
