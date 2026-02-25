@@ -2,45 +2,73 @@
 # Bun Language Configuration
 # =============================================================================
 # Extended by template.yml main job via: extends: .language-config
-# All values are pinned golden path defaults - no inputs.
+# All values are pinned golden path defaults.
+#
+# Variable conventions:
+#   - Single values: plain strings
+#   - Lists for shell iteration: space-separated strings
+#   - JSON arrays (Dockerfile): proper JSON syntax
 # =============================================================================
 
 .language-config:
   variables:
-    # ── Pinned Versions ───────────────────────────────────────────────────
+    # ── Language Identity ─────────────────────────────────────────────────
     LANG: "bun"
     LANG_VER: "1.3.9"
-    DHI_IMAGE: "dhi.io/static"
-    DHI_TAG: "20230311"
 
-    # ── Builder ───────────────────────────────────────────────────────────
+    # ── Container Images ──────────────────────────────────────────────────
+    # Builder: used for deps and build stages
+    # Runtime: DHI distroless for production
     BUILDER_IMAGE: "oven/bun:1.3.9-alpine"
-    SYSTEM_PACKAGES: "ca-certificates dumb-init"
-    DEP_FILES: "package.json bun.lock"
-    MANIFEST_FILE: "package.json"
+    RUNTIME_IMAGE: "dhi.io/static:20230311"
 
-    # ── Install & Build ───────────────────────────────────────────────────
+    # ── System Dependencies ───────────────────────────────────────────────
+    # Space-separated list for: apk add --no-cache $SYSTEM_PACKAGES
+    SYSTEM_PACKAGES: "ca-certificates dumb-init"
+
+    # ── Dependency Files ──────────────────────────────────────────────────
+    # Space-separated list for: COPY $file ./
+    DEP_FILES: "package.json bun.lock"
+
+    # ── Install Commands ──────────────────────────────────────────────────
     INSTALL_CMD: "bun install --frozen-lockfile"
     INSTALL_PROD_CMD: "bun install --frozen-lockfile --production"
-    BUILD_CMD: "bun run generate-docs && bun run build"
-    BUILD_CLEANUP: ".git .github node_modules/.cache test/ tests/ *.test.* *.spec.* *.md docs/ coverage/ .vscode .idea *.log playwright-report/ test-results/"
 
-    # ── Cache ─────────────────────────────────────────────────────────────
+    # ── Build ─────────────────────────────────────────────────────────────
+    BUILD_CMD: "bun run generate-docs && bun run build"
+
+    # Space-separated patterns for: rm -rf $BUILD_CLEANUP
+    BUILD_CLEANUP: >-
+      .git .github node_modules/.cache
+      test/ tests/ *.test.* *.spec.*
+      *.md docs/ coverage/
+      .vscode .idea *.log
+      playwright-report/ test-results/
+
+    # ── Cache Paths ───────────────────────────────────────────────────────
+    # Space-separated paths for BuildKit cache mounts
     CACHE_PATHS: "/root/.bun/install/cache /root/.cache/bun"
 
-    # ── Runtime ───────────────────────────────────────────────────────────
-    RUNTIME_IMAGE: "dhi.io/static:20230311"
+    # ── Runtime Dependencies ──────────────────────────────────────────────
+    # Binary and libs to copy into distroless
     RUNTIME_BINARY: "/usr/local/bin/bun"
     RUNTIME_COPY_FROM: "oven/bun:1.3.9-alpine"
     SHARED_LIBS: "/usr/lib/libgcc_s.so.1 /usr/lib/libstdc++.so.6"
     NEEDS_MUSL: "true"
 
     # ── Application ───────────────────────────────────────────────────────
-    APP_ARTIFACT_PATHS: "src dist public"
+    # Space-separated paths for: COPY --from=builder /app/$path ./$path
+    APP_ARTIFACT_PATHS: "src public"
     PROD_DEP_PATH: "node_modules"
+
+    # ── Network ───────────────────────────────────────────────────────────
     DEFAULT_PORT: "3000"
+
+    # ── Environment Variables ─────────────────────────────────────────────
+    # Space-separated KEY=VALUE pairs for: ENV $ENV_VARS
     ENV_VARS: "NODE_ENV=production PORT=3000 HOST=0.0.0.0 TELEMETRY_MODE=otlp"
 
-    # ── Health & Entrypoint ───────────────────────────────────────────────
-    HEALTHCHECK_CMD: '["/usr/local/bin/bun", "--eval", "fetch('"'"'http://localhost:3000/health'"'"').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))"]'
+    # ── Dockerfile JSON Arrays ────────────────────────────────────────────
+    # These are JSON arrays for HEALTHCHECK CMD and ENTRYPOINT/CMD
+    HEALTHCHECK_CMD: '["/usr/local/bin/bun", "--eval", "fetch(''http://localhost:3000/health'').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))"]'
     ENTRYPOINT_CMD: '["/usr/local/bin/bun", "src/index.ts"]'
