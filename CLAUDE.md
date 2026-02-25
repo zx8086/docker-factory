@@ -29,17 +29,19 @@ GitLab CI/CD component that generates and builds Docker images using a golden pa
 - Template includes via `include: local: 'languages/$[[ inputs.language ]].yml'`
 - Currently supported: `bun` (port 3000, outputs src/dist/public)
 
-## Key Defaults (Bun Golden Path)
+## Pinned Versions (Golden Path)
 
-| Setting | Value |
-|---------|-------|
-| Bun version | 1.3.9 (pinned) |
-| Base image | DHI distroless (always) |
-| DHI tag | 20230311 (pinned) |
-| Build command | `bun run generate-docs && bun run build` |
-| TELEMETRY_MODE | otlp |
+| Setting | Value | Location |
+|---------|-------|----------|
+| Bun | 1.3.9 | `template.yml:237` |
+| DHI image | dhi.io/static | `template.yml:238` |
+| DHI tag | 20230311 | `template.yml:239` |
+| Build command | `bun run generate-docs && bun run build` | `template.yml:248` |
+| TELEMETRY_MODE | otlp | `template.yml:260` |
 
-**No escape hatches** — always DHI distroless for maximum security (SLSA L3, VEX, SBOM, 7-day CVE SLA).
+**Single input:** `language: bun` — everything else is hardcoded for consistency.
+
+**No version inputs** — teams get the tested golden path. Update versions in one place when bumping.
 
 ## Job Produced
 
