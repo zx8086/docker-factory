@@ -419,3 +419,77 @@ LABEL security.debug.enabled="true" \
 | **debug** | production | + troubleshooting | **Yes** |
 
 ---
+
+## 5. Input Reference
+
+All inputs for the component, grouped by category.
+
+### Language & Runtime
+
+| Input | Type | Default | Description |
+|-------|------|---------|-------------|
+| `language` | string | `bun` | Application language. Options: `bun` |
+| `builder_image` | string | `oven/bun:1.3.9-alpine` | Builder image for compilation. Teams can pin their version. |
+| `runtime_image` | string | `dhi.io/static:20230311` | Distroless base for production stage. |
+| `entrypoint` | string | `src/index.ts` | Application entry file passed to runtime. |
+| `port` | string | `3000` | Application port for EXPOSE, ENV, and healthcheck. |
+
+### Registry
+
+| Input | Type | Default | Description |
+|-------|------|---------|-------------|
+| `registry` | string | **required** | Container registry path (e.g., `registry.example.com/my-app`). |
+| `image_name` | string | - | Optional path to append to registry. |
+| `registry_user` | string | - | Registry username (e.g., `AWS` for ECR). |
+| `registry_password` | string | - | Registry password or token. |
+
+### Tags
+
+| Input | Type | Default | Description |
+|-------|------|---------|-------------|
+| `custom_tags` | string | - | Additional tags (space-separated). |
+| `tag_latest` | boolean | `true` | Add `latest` tag on default branch. |
+
+**Auto-generated tags:**
+- `${CI_COMMIT_SHORT_SHA}` - Always
+- `${CI_COMMIT_BRANCH}` (sanitized) - On branch builds
+- `${CI_COMMIT_TAG}` - On git tag builds
+- `${META_VERSION}` from package.json - On default branch
+- `latest` - On default branch if `tag_latest: true`
+
+### Build Configuration
+
+| Input | Type | Default | Description |
+|-------|------|---------|-------------|
+| `context` | string | `.` | Docker build context path. |
+| `platforms` | string | `linux/amd64` | Target platform(s). |
+| `build_args` | string | - | Extra build args (newline-separated `KEY=VALUE`). |
+| `build_cmd` | string | - | Override the language default build command. |
+| `cache_enabled` | boolean | `true` | Enable BuildKit registry caching. |
+| `cache_image` | string | `${registry}:buildcache` | Remote cache image reference. |
+| `push` | boolean | `true` | Push image to registry. |
+| `verify_base_image` | boolean | `false` | Pull base image to verify before build. |
+
+### Job Configuration
+
+| Input | Type | Default | Description |
+|-------|------|---------|-------------|
+| `stage` | string | `build` | Pipeline stage for the job. |
+| `job_name` | string | `docker-build` | Job name. |
+| `timeout` | string | `30 minutes` | Job timeout. |
+| `allow_failure` | boolean | `false` | Allow job to fail without failing pipeline. |
+| `rules_enabled` | boolean | `true` | Use default branch/MR rules. |
+
+### Escape Hatch
+
+| Input | Type | Default | Description |
+|-------|------|---------|-------------|
+| `generate_dockerfile` | boolean | `true` | Generate golden path Dockerfile. |
+| `dockerfile` | string | `Dockerfile` | Path to custom Dockerfile (when `generate_dockerfile: false`). |
+
+**When to use the escape hatch:**
+- Complex requirements the component can't handle
+- Transitional period during migration
+- Custom base image not supported
+
+---
