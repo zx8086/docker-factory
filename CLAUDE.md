@@ -43,9 +43,16 @@ GitLab CI/CD component that generates and builds Docker images using a golden pa
 |---------|-------|
 | Bun | 1.3.9 |
 | Runtime | dhi.io/static:20230311 |
-| Build | `bun run generate-docs && bun run build` |
-| Artifacts | src, public |
+| Build | Conditional: runs `bun run build` only if script exists |
+| Artifacts | src, public (directories auto-created if missing) |
 | Port | 3000 |
+
+## Resilience Features
+
+- **Optional lockfile**: `bun.lock` uses wildcard pattern, won't fail if missing
+- **Conditional build**: Only runs `build` script if it exists in package.json
+- **Auto-create directories**: Artifact paths (`src`, `public`) are created if missing
+- **Customizable build**: Teams can override with `build_cmd` input
 
 ## Inputs
 
@@ -56,6 +63,7 @@ inputs:
   runtime_image: "dhi.io/static:20230311" # Distroless base (default: DHI)
   entrypoint: "src/index.ts"              # App entry file (default: src/index.ts)
   port: "3000"                            # App port (default: 3000)
+  build_cmd: ""                           # Override build command (optional)
   registry: registry.example.com          # Must be explicit (no default)
   registry_user: $MY_USER                 # Optional if public
   registry_password: $MY_PASS             # Optional if public

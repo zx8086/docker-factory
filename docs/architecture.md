@@ -33,10 +33,10 @@ How the Docker Build component works internally.
 │  │  └────────────────────────────────────────┘                      │   │
 │  │                                                                  │   │
 │  │  docker-build job:                                               │   │
-│  │    STEP 1: Derive variables                                      │   │
+│  │    STEP 1: Language variables                                    │   │
 │  │    STEP 2: Verify base image (optional)                          │   │
 │  │    STEP 3: Generate Dockerfile                                   │   │
-│  │    STEP 4: Display Dockerfile                                    │   │
+│  │    STEP 4: Extract metadata                                      │   │
 │  │    STEP 5: Compute tags                                          │   │
 │  │    STEP 6: Build flags                                           │   │
 │  │    STEP 7: docker buildx build --push                            │   │

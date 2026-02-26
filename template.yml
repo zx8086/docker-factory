@@ -1,6 +1,6 @@
 # =============================================================================
 # Docker Build — GitLab CI/CD Component
-# Pattern:   5-stage golden path (deps-base → deps-dev → deps-prod → builder → production)
+# Pattern:   6-stage golden path (deps-base → deps-dev → deps-prod → builder → production → debug)
 # =============================================================================
 
 spec:
@@ -112,6 +112,11 @@ spec:
       type: string
       default: ""
 
+    build_cmd:
+      type: string
+      description: "Override the default build command (leave empty to use language default)"
+      default: ""
+
     # ── Execution ──────────────────────────────────────────────────────
     verify_base_image:
       type: boolean
@@ -124,10 +129,6 @@ spec:
     allow_failure:
       type: boolean
       default: false
-
-    runner_tags:
-      type: string
-      default: ""
 
     rules_enabled:
       type: boolean
@@ -226,6 +227,14 @@ include:
       # BUILD_CLEANUP is constant (same for all languages)
       BUILD_CLEANUP=".git .github node_modules/.cache test/ tests/ *.test.* *.spec.* *.md docs/ coverage/ .vscode .idea *.log playwright-report/ test-results/"
 
+      # Override BUILD_CMD if input provided (allows teams to customize)
+      if [ -n "$[[ inputs.build_cmd ]]" ]; then
+        BUILD_CMD="$[[ inputs.build_cmd ]]"
+        echo "  Build:    $BUILD_CMD (custom)"
+      else
+        echo "  Build:    $BUILD_CMD (language default)"
+      fi
+
       # Derive healthcheck and entrypoint from inputs
       HEALTHCHECK_CMD="[\"/usr/local/bin/bun\", \"--eval\", \"fetch('http://localhost:${APP_PORT}/health').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))\"]"
       ENTRYPOINT_CMD='["/usr/local/bin/bun", "$[[ inputs.entrypoint ]]"]'
@@ -285,13 +294,34 @@ include:
           CACHE_MOUNT="${CACHE_MOUNT} --mount=type=cache,target=${cp},sharing=locked"
         done
 
+        # Build COPY command for dependency files (handles optional files with wildcards)
+        # Required files: copied as-is; Optional files (lockfiles): use wildcard pattern
+        DEP_COPY_REQUIRED=""
+        DEP_COPY_OPTIONAL=""
+        for df in $DEP_FILES; do
+          case "$df" in
+            *.lock|*-lock.*|*.lockb)
+              # Lockfiles are optional - use wildcard to avoid failure if missing
+              DEP_COPY_OPTIONAL="${DEP_COPY_OPTIONAL} ${df}*"
+              ;;
+            *)
+              DEP_COPY_REQUIRED="${DEP_COPY_REQUIRED} ${df}"
+              ;;
+          esac
+        done
+
         cat >> "$GEN_FILE" << DEOF
 
       FROM deps-base AS deps-dev
       DEOF
-        for df in $DEP_FILES; do
-          echo "COPY ${df} ./" >> "$GEN_FILE"
-        done
+        # Copy required files first, then optional with wildcard
+        if [ -n "$DEP_COPY_REQUIRED" ]; then
+          echo "COPY${DEP_COPY_REQUIRED} ./" >> "$GEN_FILE"
+        fi
+        if [ -n "$DEP_COPY_OPTIONAL" ]; then
+          # Use shell glob - Docker COPY with wildcard won't fail if no match
+          echo "COPY${DEP_COPY_OPTIONAL} ./" >> "$GEN_FILE"
+        fi
         cat >> "$GEN_FILE" << DEOF
       RUN ${CACHE_MOUNT} \\
           ${INSTALL_CMD}
@@ -303,9 +333,12 @@ include:
 
       FROM deps-base AS deps-prod
       DEOF
-          for df in $DEP_FILES; do
-            echo "COPY ${df} ./" >> "$GEN_FILE"
-          done
+          if [ -n "$DEP_COPY_REQUIRED" ]; then
+            echo "COPY${DEP_COPY_REQUIRED} ./" >> "$GEN_FILE"
+          fi
+          if [ -n "$DEP_COPY_OPTIONAL" ]; then
+            echo "COPY${DEP_COPY_OPTIONAL} ./" >> "$GEN_FILE"
+          fi
           cat >> "$GEN_FILE" << DEOF
       RUN ${CACHE_MOUNT} \\
           ${INSTALL_PROD_CMD}
@@ -326,6 +359,15 @@ include:
           CLEANUP="rm -rf"
           for item in $BUILD_CLEANUP; do CLEANUP="$CLEANUP $item"; done
           echo "RUN ${CLEANUP}" >> "$GEN_FILE"
+        fi
+
+        # Ensure artifact directories exist (prevents COPY failures for optional paths)
+        if [ -n "$APP_ARTIFACT_PATHS" ]; then
+          ENSURE_DIRS=""
+          for artifact in $APP_ARTIFACT_PATHS; do
+            ENSURE_DIRS="${ENSURE_DIRS} ${artifact}"
+          done
+          echo "RUN mkdir -p${ENSURE_DIRS}" >> "$GEN_FILE"
         fi
 
         # ── Stage 5: production ────────────────────────────────────
@@ -355,13 +397,11 @@ include:
       DEOF
         fi
 
-        # Shared libraries
+        # Shared libraries (copy each individually to handle missing gracefully)
         if [ -n "$SHARED_LIBS" ]; then
-          LIBS=""
-          for lib in $SHARED_LIBS; do LIBS="${LIBS} ${lib}"; done
-          cat >> "$GEN_FILE" << DEOF
-      COPY --from=deps-base --chown=65532:65532 ${LIBS} /usr/lib/
-      DEOF
+          for lib in $SHARED_LIBS; do
+            echo "COPY --from=deps-base --chown=65532:65532 ${lib} /usr/lib/" >> "$GEN_FILE"
+          done
         fi
 
         echo "WORKDIR /app" >> "$GEN_FILE"

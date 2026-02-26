@@ -13,7 +13,8 @@
     INSTALL_PROD_FLAG: "--production"
 
     # ── Build ───────────────────────────────────────────────────────────────
-    BUILD_CMD: "bun run generate-docs && bun run build"
+    # Conditional build: only runs scripts if they exist in package.json
+    BUILD_CMD: "if grep -q '\"build\"' package.json 2>/dev/null; then bun run build; fi"
     CACHE_PATHS: "/root/.bun/install/cache /root/.cache/bun"
 
     # ── Runtime (what to copy to distroless) ────────────────────────────────

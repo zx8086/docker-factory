@@ -6,7 +6,7 @@ This guide walks you through setting up the Docker Build component for your proj
 
 - GitLab CI/CD enabled on your repository
 - Container registry access (ECR, GCR, Docker Hub, etc.)
-- A Bun application with `package.json` and `bun.lock`
+- A Bun application with `package.json` (lockfile optional)
 
 ## Step 1: Create `.gitlab-ci.yml`
 
@@ -73,34 +73,27 @@ Your application needs:
 
 ```
 your-app/
-├── package.json      # With name, version, scripts
-├── bun.lock          # Lock file (run: bun install)
+├── package.json      # With name, version
+├── bun.lock          # Optional: lockfile (run: bun install)
 └── src/
     └── index.ts      # Your entrypoint
 ```
 
-### Required package.json Scripts
+### Optional package.json Scripts
+
+The component automatically detects if a `build` script exists and runs it. If no build script is found, the build step is skipped.
 
 ```json
 {
   "name": "my-app",
   "version": "1.0.0",
   "scripts": {
-    "generate-docs": "echo 'No docs to generate'",
-    "build": "echo 'No build step needed'"
-  }
-}
-```
-
-If you have actual build steps:
-```json
-{
-  "scripts": {
-    "generate-docs": "typedoc --out docs",
     "build": "bun build ./src/index.ts --outdir ./dist"
   }
 }
 ```
+
+No scripts? No problem - the component handles it gracefully.
 
 ### Health Endpoint
 
@@ -170,19 +163,6 @@ integration-test:
 ```
 
 ## Troubleshooting
-
-### Build Fails: "bun.lock not found"
-
-Run `bun install` locally to generate the lock file, then commit it.
-
-### Build Fails: "generate-docs script not found"
-
-Add a placeholder script to `package.json`:
-```json
-"scripts": {
-  "generate-docs": "echo 'No docs'"
-}
-```
 
 ### Container Crashes: "exec format error"
 

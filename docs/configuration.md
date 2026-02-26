@@ -73,7 +73,6 @@ inputs:
 | `timeout` | string | `30 minutes` | Job timeout |
 | `allow_failure` | boolean | `false` | Allow job to fail without failing pipeline |
 | `rules_enabled` | boolean | `true` | Use default branch/MR rules |
-| `runner_tags` | string | - | Runner tags (comma-separated) |
 
 ### Build Configuration
 
@@ -82,6 +81,7 @@ inputs:
 | `context` | string | `.` | Docker build context path |
 | `platforms` | string | `linux/amd64` | Target platform(s) |
 | `build_args` | string | - | Extra build args (newline-separated `KEY=VALUE`) |
+| `build_cmd` | string | - | Override the default build command (leave empty for language default) |
 | `cache_enabled` | boolean | `true` | Enable BuildKit layer caching |
 | `cache_image` | string | - | Remote cache image for cross-build caching |
 | `push` | boolean | `true` | Push image to registry |
