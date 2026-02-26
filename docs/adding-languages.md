@@ -210,3 +210,8 @@ curl http://localhost:3000/health
 - [ ] Verify debug target has shell
 - [ ] Verify health check works
 - [ ] Document any language-specific considerations
+
+## Next Steps
+
+- [Configuration Reference](configuration.md) - See all available inputs
+- [Architecture](architecture.md) - Understand the 6-stage Dockerfile pattern

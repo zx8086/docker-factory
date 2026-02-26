@@ -248,3 +248,8 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 ```
 
 Your app must expose `/health` returning HTTP 200.
+
+## Next Steps
+
+- [Adding Languages](adding-languages.md) - Extend the component for Node.js, Java, etc.
+- [Configuration Reference](configuration.md) - See all available inputs and options

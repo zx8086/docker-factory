@@ -112,15 +112,6 @@ inputs:
   registry_password: $ECR_TOKEN  # Generated via aws ecr get-login-password
 ```
 
-### Docker Hub
-
-```yaml
-inputs:
-  registry: docker.io/myorg/myapp
-  registry_user: $DOCKER_USER
-  registry_password: $DOCKER_TOKEN
-```
-
 ### GitLab Container Registry
 
 ```yaml
@@ -129,16 +120,6 @@ inputs:
   registry_user: $CI_REGISTRY_USER
   registry_password: $CI_REGISTRY_PASSWORD
 ```
-
-### Google Container Registry
-
-```yaml
-inputs:
-  registry: gcr.io/my-project/my-app
-  registry_user: _json_key
-  registry_password: $GCP_SERVICE_ACCOUNT_KEY
-```
-
 ## Overriding Job Properties
 
 You can override any job property by redefining the job:
@@ -183,3 +164,8 @@ deploy:
     - source build.env
     - echo "Deploying $IMAGE_TAG"
 ```
+
+## Next Steps
+
+- [Architecture](architecture.md) - Understand how the component works internally
+- [Adding Languages](adding-languages.md) - Extend for Node.js, Java, etc.

@@ -1,4 +1,4 @@
-# df-factory - Docker Build Component
+# Docker Build Component
 
 A GitLab CI/CD component that generates optimized, secure Docker images using a golden path pattern. Teams include this component instead of writing Dockerfiles.
 
