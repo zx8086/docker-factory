@@ -24,9 +24,9 @@ GitLab CI/CD component that generates and builds Docker images using a golden pa
 
 **File Structure:**
 ```
-├── template.yml           # Language-agnostic orchestrator
+├── template.yml           # Language-agnostic orchestrator (7-step build process)
 ├── languages/
-│   └── bun.yml           # Bun-specific variables (all pinned)
+│   └── bun.yml           # Bun-specific variables via .language-config
 ├── Dockerfile.reference  # Documents expected generated output
 ├── src/                  # Test app for validation
 └── docs/plans/           # Design docs
@@ -34,45 +34,70 @@ GitLab CI/CD component that generates and builds Docker images using a golden pa
 
 **How it works:**
 1. Template includes `languages/$[[ inputs.language ]].yml`
-2. Main job `extends: .language-config` to inherit variables
-3. Variables flow to script as environment variables
+2. Main job `extends: .language-config` to inherit language variables
+3. Script has 7 steps: language vars → verify base → generate Dockerfile → metadata → tags → flags → build
 
-## Pinned Versions (in languages/bun.yml)
+## Variable Flow
 
-| Setting | Value |
-|---------|-------|
-| Bun | 1.3.9 |
-| Runtime | dhi.io/static:20230311 |
-| Build | Conditional: runs `bun run build` only if script exists |
-| Artifacts | src, public (directories auto-created if missing) |
-| Port | 3000 |
+**From inputs (template.yml spec):**
+- `builder_image` → BUILDER_IMAGE (e.g., `oven/bun:1.3.9-alpine`)
+- `runtime_image` → RUNTIME_IMAGE (e.g., `dhi.io/static:20230311`)
+- `port` → APP_PORT, ENV_VARS, HEALTHCHECK_CMD
+- `entrypoint` → ENTRYPOINT_CMD
+- `build_cmd` → overrides BUILD_CMD if provided
+
+**From language config (languages/bun.yml):**
+- `SYSTEM_PACKAGES` → `ca-certificates dumb-init`
+- `DEP_FILES` → `package.json bun.lock`
+- `INSTALL_CMD` → `bun install --frozen-lockfile`
+- `INSTALL_PROD_FLAG` → `--production`
+- `BUILD_CMD` → conditional build check
+- `CACHE_PATHS` → `/root/.bun/install/cache /root/.cache/bun`
+- `RUNTIME_BINARY` → `/usr/local/bin/bun`
+- `SHARED_LIBS` → `/usr/lib/libgcc_s.so.1 /usr/lib/libstdc++.so.6`
+- `APP_ARTIFACT_PATHS` → `src public`
+- `PROD_DEP_PATH` → `node_modules`
+
+**Derived in script (hardcoded):**
+- `INSTALL_PROD_CMD` = `${INSTALL_CMD} ${INSTALL_PROD_FLAG}`
+- `ENV_VARS` = `NODE_ENV=production PORT=${APP_PORT} HOST=0.0.0.0`
+- `NEEDS_MUSL` = `true` (always for Bun)
+- `BUILD_CLEANUP` = `.git .github node_modules/.cache test/ tests/ ...`
 
 ## Resilience Features
 
 - **Optional lockfile**: `bun.lock` uses wildcard pattern, won't fail if missing
 - **Conditional build**: Only runs `build` script if it exists in package.json
-- **Auto-create directories**: Artifact paths (`src`, `public`) are created if missing
-- **Customizable build**: Teams can override with `build_cmd` input
+- **Auto-create directories**: Artifact paths (`src`, `public`) created via `mkdir -p`
+- **Customizable build**: Teams override with `build_cmd` input
 
-## Inputs
+## Key Inputs
 
 ```yaml
 inputs:
   language: bun                           # Only option currently
-  language_version: "1.3.9"               # Bun version (default: 1.3.9)
+  builder_image: "oven/bun:1.3.9-alpine"  # Teams can pin own version
   runtime_image: "dhi.io/static:20230311" # Distroless base (default: DHI)
-  entrypoint: "src/index.ts"              # App entry file (default: src/index.ts)
-  port: "3000"                            # App port (default: 3000)
+  entrypoint: "src/index.ts"              # App entry file
+  port: "3000"                            # App port
   build_cmd: ""                           # Override build command (optional)
-  registry: registry.example.com          # Must be explicit (no default)
-  registry_user: $MY_USER                 # Optional if public
-  registry_password: $MY_PASS             # Optional if public
+  registry: ""                            # Must be explicit (no default)
+  registry_user: ""                       # Optional if public
+  registry_password: ""                   # Optional if public
+  generate_dockerfile: true               # false = use custom Dockerfile (escape hatch)
 ```
 
 All base images (dhi.io, oven/bun) are public. No auth required to pull.
 
+## Local Validation
+
+No local test commands exist. To validate changes:
+1. Push to a branch and run the pipeline
+2. Check the generated `Dockerfile.generated` in artifacts
+3. Compare against `Dockerfile.reference` for expected output
+
 ## Adding a New Language
 
-1. Create `languages/<language>.yml` with `.language-config` variables
-2. Add language to `options: [bun, <language>]` in template.yml
-3. No changes needed to orchestrator logic
+1. Create `languages/<language>.yml` with `.language-config` job defining all variables
+2. Add language to `options: [bun, <language>]` in template.yml spec
+3. Update `NEEDS_MUSL` logic in script if language doesn't need musl linker
