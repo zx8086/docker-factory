@@ -493,3 +493,137 @@ All inputs for the component, grouped by category.
 - Custom base image not supported
 
 ---
+
+## 6. Outputs
+
+The job exports variables via `build.env` artifact for downstream jobs.
+
+| Variable | Example | Description |
+|----------|---------|-------------|
+| `IMAGE_TAG` | `registry.example.com/app:abc123` | Full image reference |
+| `IMAGE_BASE` | `registry.example.com/app` | Image without tag |
+| `IMAGE_DIGEST` | `sha256:a1b2c3...` | Manifest digest (if pushed) |
+| `BUILD_LANGUAGE` | `bun` | Language used |
+| `BUILD_RUNTIME_IMAGE` | `dhi.io/static:20230311` | Runtime base image |
+| `BUILD_DHI_ENABLED` | `true` | Whether DHI distroless is used |
+
+### Using Outputs in Downstream Jobs
+
+```yaml
+deploy:
+  stage: deploy
+  needs:
+    - job: docker-build
+      artifacts: true
+  script:
+    - source build.env
+    - echo "Deploying $IMAGE_TAG"
+    - kubectl set image deployment/app app=$IMAGE_TAG
+```
+
+---
+
+## 7. Adding Languages
+
+How to extend the component for new languages (Node.js, Java, etc.).
+
+### Create Language Config
+
+Create `languages/<language>.yml`:
+
+```yaml
+# =============================================================================
+# <Language> Language Configuration
+# =============================================================================
+
+.language-config:
+  variables:
+    # ── System Dependencies ──────────────────────────────────────────────────
+    SYSTEM_PACKAGES: "ca-certificates dumb-init"
+
+    # ── Dependency Management ────────────────────────────────────────────────
+    DEP_FILES: "package.json package-lock.json"
+    INSTALL_CMD: "npm ci"
+    INSTALL_PROD_FLAG: "--omit=dev"
+
+    # ── Build ────────────────────────────────────────────────────────────────
+    BUILD_CMD: "npm run build"
+    CACHE_PATHS: "/root/.npm"
+
+    # ── Runtime ──────────────────────────────────────────────────────────────
+    RUNTIME_BINARY: "/usr/local/bin/node"
+    SHARED_LIBS: "/usr/lib/libstdc++.so.6 /usr/lib/libgcc_s.so.1"
+
+    # ── Application ──────────────────────────────────────────────────────────
+    APP_ARTIFACT_PATHS: "dist public"
+    PROD_DEP_PATH: "node_modules"
+```
+
+### Update template.yml
+
+Add language to options:
+
+```yaml
+language:
+  type: string
+  options: [bun, node]  # Add new language here
+```
+
+### Variable Reference
+
+| Variable | Purpose | Example (Bun) | Example (Node) |
+|----------|---------|---------------|----------------|
+| `SYSTEM_PACKAGES` | Alpine packages for deps-base | `ca-certificates dumb-init` | `ca-certificates dumb-init` |
+| `DEP_FILES` | Files for dependency install | `package.json bun.lock` | `package.json package-lock.json` |
+| `INSTALL_CMD` | Install all dependencies | `bun install --frozen-lockfile` | `npm ci` |
+| `INSTALL_PROD_FLAG` | Production-only flag | `--production` | `--omit=dev` |
+| `BUILD_CMD` | Build command | `if grep -q '"build"' ...; then bun run build; fi` | `npm run build` |
+| `CACHE_PATHS` | BuildKit cache directories | `/root/.bun/install/cache` | `/root/.npm` |
+| `RUNTIME_BINARY` | Binary for distroless | `/usr/local/bin/bun` | `/usr/local/bin/node` |
+| `SHARED_LIBS` | Libraries for runtime | `libgcc_s.so.1 libstdc++.so.6` | `libgcc_s.so.1 libstdc++.so.6` |
+| `APP_ARTIFACT_PATHS` | Dirs to copy to production | `src public` | `dist public` |
+| `PROD_DEP_PATH` | Production dependencies | `node_modules` | `node_modules` |
+
+### Checklist
+
+- [ ] Create `languages/<language>.yml` with all variables
+- [ ] Add to `options` in `template.yml`
+- [ ] Test with real application
+- [ ] Verify production target has no shell
+- [ ] Verify debug target has shell
+- [ ] Verify health check works
+
+---
+
+## 8. Troubleshooting
+
+| Problem | Cause | Solution |
+|---------|-------|----------|
+| `exec format error` | Wrong platform architecture | Use Alpine-based `builder_image` matching target platform |
+| Health check fails | App not listening correctly | Ensure app exposes `/health` on the configured `port` |
+| `bun.lock: no such file` | Missing lockfile | Run `bun install` locally, or lockfile is optional (uses wildcard) |
+| Build fails on `COPY src/` | Directory doesn't exist | Component runs `mkdir -p` - check `APP_ARTIFACT_PATHS` |
+| Registry auth fails | Wrong credentials | Verify `registry_user`/`registry_password` in CI/CD variables |
+| Cache not working | First build or cache expired | Normal - cache builds up over subsequent runs |
+| Image too large | Dev dependencies included | Verify `INSTALL_PROD_FLAG` excludes dev deps |
+| Container exits immediately | Missing entrypoint or crash | Check `entrypoint` path exists, review container logs |
+
+### Debug Commands
+
+```bash
+# View generated Dockerfile
+cat Dockerfile.generated
+
+# Build locally with debug target
+docker build --target debug -t test:debug -f Dockerfile.generated .
+
+# Run with shell access
+docker run -it --rm test:debug /bin/sh
+
+# Test health endpoint
+docker run -d --name test -p 3000:3000 test:debug
+curl http://localhost:3000/health
+
+# View container logs
+docker logs test
+```
