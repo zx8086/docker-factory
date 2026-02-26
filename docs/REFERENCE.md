@@ -117,3 +117,149 @@ These come from `languages/bun.yml` and are inherited via `extends: .language-co
 | `PROD_DEP_PATH` | `node_modules` | Production dependencies directory |
 
 ---
+
+## 3. Pipeline Execution
+
+The `docker-build` job runs these steps in sequence:
+
+### before_script: Setup
+
+```bash
+# 1. Registry authentication (if credentials provided)
+echo "$registry_password" | docker login -u "$registry_user" --password-stdin registry.example.com
+
+# 2. BuildX setup for multi-platform builds
+docker context create builder-ctx
+docker buildx create --use --name enterprise-builder --driver docker-container
+docker buildx inspect --bootstrap
+```
+
+### STEP 0: Validate Required Inputs
+
+```bash
+if [ -z "$registry" ]; then
+  echo "ERROR: 'registry' input is required"
+  exit 1
+fi
+```
+
+**Fails if:** `registry` input is empty.
+
+### STEP 1: Load Language Variables
+
+```bash
+# From inputs
+LANG="bun"
+RUNTIME_IMAGE="dhi.io/static:20230311"
+APP_PORT="3000"
+BUILDER_IMAGE="oven/bun:1.3.9-alpine"
+
+# Derived from language config
+INSTALL_PROD_CMD="${INSTALL_CMD} ${INSTALL_PROD_FLAG}"
+# → "bun install --frozen-lockfile --production"
+
+ENV_VARS="NODE_ENV=production PORT=${APP_PORT} HOST=0.0.0.0"
+
+HEALTHCHECK_CMD='["/usr/local/bin/bun", "--eval", "fetch(\"http://localhost:${APP_PORT}/health\")..."]'
+ENTRYPOINT_CMD='["/usr/local/bin/bun", "src/index.ts"]'
+```
+
+### STEP 2: Verify Base Image (Optional)
+
+```bash
+if [ "$verify_base_image" = "true" ]; then
+  docker pull "$RUNTIME_IMAGE" || exit 1
+fi
+```
+
+Only runs if `verify_base_image: true`.
+
+### STEP 3: Generate Dockerfile
+
+Generates the 6-stage Dockerfile. See [Section 4](#4-generated-dockerfile) for full annotated output.
+
+Key logic:
+- Lockfiles use wildcard (`bun.lock*`) to handle missing files gracefully
+- `BUILD_CMD` only runs if `"build"` script exists in package.json
+- `mkdir -p` ensures artifact directories exist before COPY
+
+### STEP 4: Extract Metadata
+
+```bash
+# From package.json (using jq or grep fallback)
+META_NAME=$(jq -r '.name' package.json)        # → "my-app"
+META_VERSION=$(jq -r '.version' package.json)  # → "1.2.3"
+META_DESCRIPTION=$(jq -r '.description' package.json)
+BUILD_DATE=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+VCS_REF="${CI_COMMIT_SHORT_SHA}"
+```
+
+### STEP 5: Compute Image Tags
+
+```bash
+IMAGE_BASE="registry.example.com/my-app"
+
+# Always added:
+--tag ${IMAGE_BASE}:${CI_COMMIT_SHORT_SHA}     # abc1234
+
+# Branch builds:
+--tag ${IMAGE_BASE}:${CI_COMMIT_BRANCH}        # develop
+
+# Default branch only:
+--tag ${IMAGE_BASE}:${META_VERSION}            # 1.2.3
+--tag ${IMAGE_BASE}:latest                     # latest (if tag_latest: true)
+
+# Git tags:
+--tag ${IMAGE_BASE}:${CI_COMMIT_TAG}           # v1.2.3
+```
+
+### STEP 6: Build Flags
+
+```bash
+# Build args (metadata for labels)
+--build-arg BUILD_DATE=2026-02-26T12:00:00Z
+--build-arg VCS_REF=abc1234
+--build-arg SERVICE_NAME=my-app
+--build-arg SERVICE_VERSION=1.2.3
+
+# Cache (registry-based)
+--cache-from type=registry,ref=${IMAGE_BASE}:buildcache
+--cache-to type=registry,ref=${IMAGE_BASE}:buildcache,mode=max
+
+# Target selection (automatic)
+if [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ] || [ -n "$CI_COMMIT_TAG" ]; then
+  --target production    # No shell
+else
+  --target debug         # Has shell
+fi
+```
+
+### STEP 7: Build & Push
+
+```bash
+docker buildx build \
+  --file "Dockerfile.generated" \
+  --platform "linux/amd64" \
+  --tag registry.example.com/my-app:abc1234 \
+  --tag registry.example.com/my-app:develop \
+  --build-arg BUILD_DATE=... \
+  --cache-from type=registry,ref=...:buildcache \
+  --target debug \
+  --push \
+  "."
+```
+
+### Outputs
+
+Saved to `build.env` artifact for downstream jobs:
+
+```bash
+IMAGE_BASE=registry.example.com/my-app
+IMAGE_TAG=registry.example.com/my-app:abc1234
+IMAGE_DIGEST=sha256:...
+BUILD_LANGUAGE=bun
+BUILD_RUNTIME_IMAGE=dhi.io/static:20230311
+BUILD_DHI_ENABLED=true
+```
+
+---
